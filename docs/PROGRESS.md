@@ -10,14 +10,21 @@
 - [ ] 机械装配（由用户自行进行，当前完成情况未报告）。
 - [ ] 核实驱动板芯片、供电模块和电机关键参数。
 - [ ] 制定整车供电与引脚表。
-- [ ] 配置 XIAO ESP32-S3 Sense 工程并开发 BLE 遥控。
+- [x] 配置 Seeed XIAO ESP32-S3 Sense 的 PlatformIO 编译目标。
+- [x] 建立硬件无关运动控制核心和 BLE GATT 指令接收模块；通过单元测试与 ESP32-S3 编译。
+- [ ] 确认 BLE 手机端 GATT 写入和断连停车行为。
+- [ ] 根据确认的电机驱动板、供电和引脚接线实现并实测电机输出。
 
 ## 软件基线
 
 - 工程路径：D:\codes\CyberTrack_S3
 - 当前工程：PlatformIO + Arduino。
-- platformio.ini 当前目标为 esp32dev，尚未改成实际主控。
-- src/main.cpp 仍是 PlatformIO 默认示例；小车功能代码尚未开始。
+- `platformio.ini` 当前目标为 `seeed_xiao_esp32s3`，PlatformIO 识别到 Seeed Studio XIAO ESP32S3。
+- `src/main.cpp` 初始化 BLE 外设并输出左右轮逻辑 PWM 调试信息；GPIO 电机驱动尚未实现，原因是用户确认目前未接线，且芯片/供电/引脚待核实。
+- `lib/motion_control/` 负责将方向和速度换算为左右轮逻辑 PWM，并在断连或 750 ms 指令超时后停车。
+- `lib/ble_remote/` 提供 BLE GATT 命令输入；协议见 `docs/BLE_PROTOCOL.md`。本工程暂不包含 Android App。
+- `test/` 包含硬件无关的运动控制与 BLE 指令解析测试，使用 `test/run_tests.ps1` 运行。
+- 验证结果：两组 C++ 单元测试通过；`pio run -e seeed_xiao_esp32s3` 构建成功（RAM 13.4%，Flash 26.8%）。尚未向板卡烧录，也未做手机或电机实测。
 - 当前没有 Git 仓库/本地版本历史（最近核查时）。
 - 既有 .pio/ 构建目录由 .gitignore 忽略；其他忽略规则见根目录 .gitignore。
 
@@ -26,12 +33,12 @@
 1. 建立共用记录和伙伴角色资料。
 2. 建立本地 Git 基线及私有远程备份。
 3. 核实硬件并完成供电/引脚/接线方案。
-4. 在正式模块结构中实现 Android BLE 遥控和停车保护。
+4. 完成 Android BLE 写入联调，并在确认接线后连接电机驱动及验证停车保护。
 5. 加入屏幕表情、测距与基础避障。
 6. 加入语音、agent 及电脑端长期记忆。
 7. 依据实际条件设计强化学习小任务。
 
 ## 下一步
 
-完成当前文档配置后，先建立 Git 基线，再进入硬件核实与接线规划。每次更新本页时注明实际验证结果、未解决问题和下一项具体任务；计划中的功能不要标成已完成。
+建立本地 Git 基线；核实驱动板芯片、供电模块和实际端子，再制定电机 GPIO/供电接线表。当前固件已完成 BLE 命令到左右轮逻辑输出的编译验证，但尚未实车驱动；计划中的物理功能不要标成已完成。
 

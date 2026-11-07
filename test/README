@@ -1,11 +1,10 @@
 
-This directory is intended for PlatformIO Test Runner and project tests.
+CyberTrack_S3 的硬件无关单元测试。
 
-Unit Testing is a software testing method by which individual units of
-source code, sets of one or more MCU program modules together with associated
-control data, usage procedures, and operating procedures, are tested to
-determine whether they are fit for use. Unit testing finds problems early
-in the development cycle.
+在 Windows PowerShell 中运行：
 
-More information about PlatformIO Unit Testing:
-- https://docs.platformio.org/en/latest/advanced/unit-testing/index.html
+```powershell
+.\test\run_tests.ps1
+```
+
+脚本使用本机 `g++` 编译并运行运动控制和 BLE 指令解析测试；编译器参数启用 C++11、`-Wall`、`-Wextra` 和 `-Werror`。测试程序输出 `... passed` 表示通过。
