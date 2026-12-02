@@ -4,7 +4,8 @@
 
 新 PCB 已收到裸板、尚未装配，开发转入 `codex/pcb-20261127` 六阶段累计升级链。
 本轮只完成软件与编译；旧接线车的实测结果不代表新 PCB 通过。
-默认 `pcb_bringup` 上电停车，后续检查点与使用步骤见 [PCB_UPGRADE.md](PCB_UPGRADE.md)。
+当前软件检查点默认环境随阶段递进；安全分项入口始终是 `pcb_bringup`。
+后续检查点与使用步骤见 [PCB_UPGRADE.md](PCB_UPGRADE.md)。
 旧接线源码保留在 `codex/legacy-wire-20261202`，本文件后续旧进度段落作为历史记录。
 
 ## 项目目标

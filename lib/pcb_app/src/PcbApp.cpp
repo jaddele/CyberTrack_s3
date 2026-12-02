@@ -24,6 +24,10 @@ AudioOutput speaker;
 bool micReady = false, speakerReady = false, screenReady = false;
 bool micAttempted = false, speakerAttempted = false;
 uint32_t lastPaint = 0;
+#if CYBERTRACK_PCB_STAGE == 2
+StageSequence demo;
+uint32_t demoAt = 0, lastDemoDrive = 0;
+#endif
 
 void startMic() {
   if (!micAttempted) { micAttempted = true; micReady = mic.begin(); }
@@ -75,6 +79,12 @@ void pcbSetup() {
   Wire.setTimeOut(20);
   const bool motorReady = motor.begin({PCB_INVERT_LEFT, PCB_INVERT_RIGHT});
   screenReady = display.begin();
+#if CYBERTRACK_PCB_STAGE == 2
+  strlcpy(screen.title, "PCB M02 AUTO DEMO", sizeof(screen.title));
+  strlcpy(screen.network, "ONE SHOT / LIFT WHEELS", sizeof(screen.network));
+  demoAt = millis();
+  demo.begin(demoAt, motorReady && screenReady, PCB_MOTOR_DUTY);
+#endif
   strlcpy(screen.phase, motorReady ? "STOPPED - USB TESTS READY" : "MCP FAULT - PWM OFF", sizeof(screen.phase));
   Serial.println("PCB M01: i=I2C, m=mic, s=speaker, r/R=right+/-, l/L=left+/-, 0=stop");
   Serial.println("Each wheel command expires at 750ms. Directions/duty UNCALIBRATED.");
@@ -82,7 +92,22 @@ void pcbSetup() {
 void pcbLoop() {
   const uint32_t now = millis();
   motor.tick(now);
+#if CYBERTRACK_PCB_STAGE == 1
   for (unsigned n = 0; n < 8 && Serial.available(); ++n) benchCommand(Serial.read());
+#elif CYBERTRACK_PCB_STAGE == 2
+  const auto requested = demo.update(now, screenReady && motor.status().healthy);
+  if (requested.left || requested.right) {
+    if (motor.status().left != requested.left || motor.status().right != requested.right ||
+        static_cast<uint32_t>(now - lastDemoDrive) >= 100) {
+      lastDemoDrive = now;
+      motor.setWheels(requested.left, requested.right, now);
+    }
+  } else if (motor.status().left || motor.status().right) motor.stop();
+  const uint32_t elapsed = now - demoAt;
+  if (elapsed < 5000 && !demo.done() && !demo.fault())
+    snprintf(screen.phase, sizeof(screen.phase), "START IN %lus", (5000UL - elapsed + 999) / 1000);
+  else strlcpy(screen.phase, demo.status(), sizeof(screen.phase));
+#endif
   AudioFrame frame;
   for (unsigned n = 0; micReady && n < 6 && mic.receive(frame); ++n) {
     screen.ac = frame.acRms; screen.dc = frame.dcOffset;
