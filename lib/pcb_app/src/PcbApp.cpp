@@ -15,6 +15,11 @@
 #if CYBERTRACK_PCB_STAGE >= 3
 #include "PcbBle.h"
 #endif
+#if CYBERTRACK_PCB_STAGE >= 5
+#include <WiFi.h>
+#include "PcbCamera.h"
+#include "../../../include/PcbNetworkConfig.h"
+#endif
 #include "../../../include/PcbBoard.h"
 #if __has_include("../../../include/pcb_config.h")
 #include "../../../include/pcb_config.h"
@@ -34,6 +39,17 @@ AudioOutput speaker;
 bool micReady = false, speakerReady = false, screenReady = false;
 bool micAttempted = false, speakerAttempted = false;
 uint32_t lastPaint = 0;
+#if CYBERTRACK_PCB_STAGE >= 5
+bool cameraStarted = false;
+void serviceCamera() {
+  pcb_camera::poll();
+  pcb_camera::Result result;
+  if (pcb_camera::takeResult(result) && result.status == pcb_camera::Status::ok)
+    snprintf(screen.qr, sizeof(screen.qr), "QR: %s", result.id.c_str());
+  if (pcb_camera::status() != pcb_camera::Status::ok || !pcb_camera::serviceHealthy())
+    snprintf(screen.qr, sizeof(screen.qr), "QR: %s", pcb_camera::statusName(pcb_camera::status()));
+}
+#endif
 #ifdef PCB_HAS_VOICE
 VoiceLink voice;
 bool voiceStarted = false, greetingRequested = false;
@@ -137,10 +153,23 @@ void pcbSetup() {
   voiceStarted = voice.begin();
   audioAt = lastMicAt = millis();
 #endif
+#if CYBERTRACK_PCB_STAGE >= 5
+  strlcpy(screen.title, "PCB M05 QR CAMERA + BLE", sizeof(screen.title));
+#ifndef PCB_HAS_VOICE
+  WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);
+  if (strlen(CYBERTRACK_WIFI_SSID)) WiFi.begin(CYBERTRACK_WIFI_SSID, CYBERTRACK_WIFI_PASSWORD);
+#endif
+  cameraStarted = pcb_camera::begin(CYBERTRACK_VISION_HOST, CYBERTRACK_VISION_PORT);
+  strlcpy(screen.qr, cameraStarted ? "QR: initializing" : "QR: SET PC IPV4 / INIT FAILED", sizeof(screen.qr));
+#endif
 }
 void pcbLoop() {
   const uint32_t now = millis();
   motor.tick(now);
+#if CYBERTRACK_PCB_STAGE >= 5
+  serviceCamera();
+#endif
 #if CYBERTRACK_PCB_STAGE == 1
   for (unsigned n = 0; n < 8 && Serial.available(); ++n) benchCommand(Serial.read());
 #elif CYBERTRACK_PCB_STAGE == 2
@@ -163,9 +192,16 @@ void pcbLoop() {
   ready = ready && micReady && speakerReady && voiceStarted && voice.serviceHealthy() &&
           static_cast<uint32_t>(now - lastMicAt) < 1000 && speaker.state() != GreetingState::Failed;
 #endif
+#if CYBERTRACK_PCB_STAGE >= 5
+  ready = ready && cameraStarted && pcb_camera::serviceHealthy();
+#endif
   serviceBle(ready);
   strlcpy(screen.phase, bleReady ? (ble.connected() ? "BLE CONTROL / 750ms STOP" : "BLE WAIT - STOPPED") : "BLE FAILED - STOPPED", sizeof(screen.phase));
   strlcpy(screen.network, "CyberTrack-S3 F1..3 B/L/R S", sizeof(screen.network));
+#if CYBERTRACK_PCB_STAGE >= 5
+  strlcpy(screen.network, WiFi.status() == WL_CONNECTED ? "WIFI OK / QR PC PORT 8766" : "WAITING FOR WIFI", sizeof(screen.network));
+  if (!pcb_camera::serviceHealthy()) strlcpy(screen.phase, "QR NOT READY - MOTORS OFF", sizeof(screen.phase));
+#endif
 #endif
   AudioFrame frame;
   for (unsigned n = 0; micReady && n < 6 && mic.receive(frame); ++n) {

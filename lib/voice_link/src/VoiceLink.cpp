@@ -121,7 +121,9 @@ void VoiceLink::task() {
   for (;;) {
     if (client_.available()) client_.poll();
     const uint32_t now = millis();
-    if (serviceFault_ && client_.available()) closeConnection(now);
+    // Close the faulty established session once. A replacement session must
+    // retain its full hello timeout while the motion-inhibit latch stays set.
+    if (serviceFault_ && helloReceived_ && client_.available()) closeConnection(now);
 
     if (socketConnected_ && !helloReceived_ &&
         static_cast<uint32_t>(now - connectedAt) >= kHandshakeTimeoutMs) {

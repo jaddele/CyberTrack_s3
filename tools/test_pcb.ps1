@@ -13,6 +13,16 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'PCB BLE test compilation failed' }
   & $binary
   if ($LASTEXITCODE -ne 0) { throw 'PCB BLE parser/mailbox safety test failed' }
+  $binary = Join-Path $temporary 'qr.exe'
+  & g++ -std=c++17 -Wall -Wextra -Werror "$root/lib/pcb_camera/test_protocol.cpp" -o $binary
+  if ($LASTEXITCODE -ne 0) { throw 'QR protocol test compilation failed' }
+  & $binary
+  if ($LASTEXITCODE -ne 0) { throw 'QR protocol test failed' }
+  $visionPython = Join-Path $root 'vision_service/.venv/Scripts/python.exe'
+  if (Test-Path -LiteralPath $visionPython) {
+    & $visionPython -m unittest discover -s "$root/vision_service/tests" -v
+    if ($LASTEXITCODE -ne 0) { throw 'QR service tests failed' }
+  } else { Write-Warning 'Vision Python environment missing: QR service tests NOT RUN. See vision_service/start.ps1.' }
   $python = Join-Path $root 'voice_service/.venv/Scripts/python.exe'
   if (Test-Path -LiteralPath $python) {
     & $python -m unittest discover -s "$root/voice_service" -p 'test_*.py' -v
