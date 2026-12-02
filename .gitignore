@@ -1,4 +1,6 @@
 .pio
+.pio-home/
+backups/
 .vscode/.browse.c_cpp.db*
 .vscode/c_cpp_properties.json
 .vscode/launch.json
@@ -7,3 +9,9 @@
 .env.*
 !.env.example
 secrets/
+include/local_config.h
+voice_service/.venv/
+voice_service/__pycache__/
+voice_service/**/__pycache__/
+voice_service/models/
+voice_service/recordings/
