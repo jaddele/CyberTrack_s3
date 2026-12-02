@@ -20,8 +20,7 @@ uint16_t servicePort;
 portMUX_TYPE stateMux = portMUX_INITIALIZER_UNLOCKED;
 Status current = Status::initializing;
 uint32_t updatedAt = 0;
-bool healthy = false;
-uint32_t lastContactAt = 0;
+ServiceHealth health;
 
 void setStatus(Status value) {
   portENTER_CRITICAL(&stateMux);
@@ -37,8 +36,7 @@ void publish(Status value, uint32_t sequence, const char* id = "") {
   message.at = millis();
   if (value == Status::ok) strlcpy(message.id, id, sizeof(message.id));
   portENTER_CRITICAL(&stateMux);
-  healthy = value == Status::ok || value == Status::noQr;
-  if (healthy) lastContactAt = message.at;
+  health.reply(value, message.at);
   portEXIT_CRITICAL(&stateMux);
   setStatus(value);
   xQueueOverwrite(results, &message);
@@ -124,6 +122,7 @@ Status upload(const camera_fb_t* frame, uint32_t sequence, char (&id)[65]) {
   const JsonString value = document["id"].as<JsonString>();
   if (responseStatus.isNull() || value.isNull()) return Status::failure;
   if (responseStatus.size() == 5 && strcmp(responseStatus.c_str(), "no_qr") == 0 && value.size() == 0) return Status::noQr;
+  if (responseStatus.size() == 10 && strcmp(responseStatus.c_str(), "invalid_id") == 0 && value.size() == 0) return Status::invalidId;
   if (responseStatus.size() != 2 || strcmp(responseStatus.c_str(), "ok") != 0 ||
       !validIdentifier(value.c_str(), value.size())) return Status::failure;
   strlcpy(id, value.c_str(), sizeof(id));
@@ -186,6 +185,9 @@ bool begin(const char* host, uint16_t port) {
 
 void poll() {
   if (WiFi.status() != WL_CONNECTED && worker) {
+    portENTER_CRITICAL(&stateMux);
+    health.disconnect(); // Fast reconnect cannot reuse a reply from the old link.
+    portEXIT_CRITICAL(&stateMux);
     setStatus(Status::notConnected);
     if (results) xQueueReset(results);
   }
@@ -215,11 +217,9 @@ Status status() {
 
 bool serviceHealthy() {
   portENTER_CRITICAL(&stateMux);
-  const bool ready = healthy;
-  const uint32_t contact = lastContactAt;
+  const bool ready = health.ready(millis());
   portEXIT_CRITICAL(&stateMux);
-  return ready && WiFi.status() == WL_CONNECTED &&
-         static_cast<uint32_t>(millis() - contact) < kResultAgeMs;
+  return ready && WiFi.status() == WL_CONNECTED;
 }
 
 const char* statusName(Status value) {
@@ -228,6 +228,7 @@ const char* statusName(Status value) {
     case Status::scanning: return "scanning";
     case Status::notConnected: return "not_connected";
     case Status::noQr: return "no_qr";
+    case Status::invalidId: return "invalid_id";
     case Status::ok: return "ok";
     default: return "failure";
   }

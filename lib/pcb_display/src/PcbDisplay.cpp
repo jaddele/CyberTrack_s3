@@ -52,8 +52,8 @@ void PcbDisplay::render(const PcbScreen &s) {
         static_cast<unsigned long>(s.mic), static_cast<unsigned long>(s.tx),
         static_cast<unsigned long>(s.text));
   } else {
-    panel_.setCursor(3, 67); panel_.print("PWM OFF / STBY OFF at boot");
-    panel_.setCursor(3, 84); panel_.print("USB 115200: i m s r R l L 0");
+    panel_.setCursor(3, 67); panel_.print("MOTOR / INTERFACE TEST");
+    panel_.setCursor(3, 84); panel_.print(s.hint);
   }
   panel_.fillRect(0, 108, 240, 132, 0);
   // QR gets its own two lines, speech five. Advance only at UTF-8 boundaries.

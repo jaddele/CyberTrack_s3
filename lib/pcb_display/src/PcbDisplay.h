@@ -11,6 +11,7 @@ struct PcbScreen {
   char phase[40] = "STOPPED";
   char network[40] = "USB: i m s r R l L 0";
   char hardware[40] = "MCP23008 CHECK";
+  char hint[40] = "USB: i m s r R l L 0";
   char qr[96] = "";
   char transcript[384] = "";
   uint16_t ac = 0;

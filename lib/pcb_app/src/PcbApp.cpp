@@ -133,6 +133,7 @@ void pcbSetup() {
 #if CYBERTRACK_PCB_STAGE == 2
   strlcpy(screen.title, "PCB M02 AUTO DEMO", sizeof(screen.title));
   strlcpy(screen.network, "ONE SHOT / LIFT WHEELS", sizeof(screen.network));
+  strlcpy(screen.hint, "AUTO: 5s WAIT -> 1s FORWARD -> STOP", sizeof(screen.hint));
   demoAt = millis();
   demo.begin(demoAt, motorReady && screenReady, PCB_MOTOR_DUTY);
 #endif
@@ -141,6 +142,7 @@ void pcbSetup() {
   Serial.println("Each wheel command expires at 750ms. Directions/duty UNCALIBRATED.");
 #if CYBERTRACK_PCB_STAGE >= 3
   strlcpy(screen.title, "PCB M03 BLE", sizeof(screen.title));
+  strlcpy(screen.hint, "BLE: F1..3 B/L/R1..3 S", sizeof(screen.hint));
   bleReady = ble.begin();
   if (!bleReady) strlcpy(screen.phase, "BLE INIT FAILED", sizeof(screen.phase));
 #endif
@@ -162,6 +164,9 @@ void pcbSetup() {
 #endif
   cameraStarted = pcb_camera::begin(CYBERTRACK_VISION_HOST, CYBERTRACK_VISION_PORT);
   strlcpy(screen.qr, cameraStarted ? "QR: initializing" : "QR: SET PC IPV4 / INIT FAILED", sizeof(screen.qr));
+#endif
+#if CYBERTRACK_PCB_STAGE == 6
+  strlcpy(screen.title, "PCB M06 VOICE + QR + BLE", sizeof(screen.title));
 #endif
 }
 void pcbLoop() {
@@ -223,6 +228,7 @@ void pcbLoop() {
   }
   if (!micReady || !speakerReady || static_cast<uint32_t>(now - lastMicAt) >= 1000 || speaker.state() == GreetingState::Failed)
     strlcpy(screen.phase, "AUDIO FAULT - MOTORS OFF", sizeof(screen.phase));
+  else if (!voice.serviceHealthy()) strlcpy(screen.phase, "VOICE NOT READY - MOTORS OFF", sizeof(screen.phase));
 #endif
   const auto &s = motor.status();
   snprintf(screen.hardware, sizeof(screen.hardware), "L%+d R%+d MCP %s", s.left, s.right, pcbMotionErrorName(s.error));

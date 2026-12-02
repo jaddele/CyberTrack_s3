@@ -21,4 +21,20 @@ int main() {
   assert(replyIsCurrent(42, true, 42));
   assert(!replyIsCurrent(42, true, 41));
   assert(!replyIsCurrent(42, false, 42));
+  ServiceHealth health;
+  assert(!health.ready(0));
+  health.reply(Status::ok, 100);
+  assert(health.ready(3599));
+  assert(!health.ready(3600));
+  health.reply(Status::invalidId, 4000);
+  assert(health.ready(4001)); // Unsupported QR content never disables the pipeline.
+  health.disconnect();
+  assert(!health.ready(4002)); // Reconnecting Wi-Fi alone cannot restore health.
+  health.reply(Status::noQr, 4003);
+  assert(health.ready(4004));
+  health.reply(Status::failure, 4005);
+  assert(!health.ready(4006));
+  health.reply(Status::ok, 0xffffff00U);
+  assert(health.ready(0x100U));
+  assert(!health.ready(0xffffff00U + 3500U));
 }

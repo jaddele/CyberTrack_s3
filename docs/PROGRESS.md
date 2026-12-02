@@ -1,5 +1,19 @@
 # CyberTrack_S3 进度记录
 
+## 2026-12-02 新 PCB 软件升级链
+
+用户已收到 2026-11-27 物料优化版裸板、尚未装配；本轮仅开发代码，不烧录。
+旧车实测源码已备份并推送 `codex/legacy-wire-20261202`（07fd81d），保留原 master 和所有 stash。
+新累计分支 `codex/pcb-20261127` 已合并原 BLE 历史；阶段与验收记录见
+[PCB_UPGRADE.md](PCB_UPGRADE.md) 和 [PCB_IMPLEMENTATION_LOG.md](PCB_IMPLEMENTATION_LOG.md)。
+新 PCB 驱动是 TB6612FNG + MCP23008；旧四 IN 固件不能烧到该板。
+软件代码标签与硬件验收标签分开：所有新 PCB 实物项目当前均未验收。
+M01～M06 六个固件环境已统一编译通过，运动/BLE/QR 原生测试与29项 Python 测试通过。
+其中语音/视觉并行测试使用 stub 模型，只证明电脑通信流程，不证明 ESP32 运行并发或识别准确率。
+完整实物台账见 [PCB_ACCEPTANCE.md](PCB_ACCEPTANCE.md)。当前默认环境为 `pcb_integrated`，
+焊后首次测试请显式选择 `pcb_bringup`，不要跳过供电和单轮分项。
+下文旧接线车的进展保留为历史，不代表新 PCB 测试结果。
+
 ## 当前状态
 
 - [x] 根据新概念图整理低位动力层、中部电子层和前上交互层的结构建议，并制作 HTML 三视图与底座尺寸草案；尚待按实际车架尺寸复核，见 docs/VEHICLE_STRUCTURE.html。

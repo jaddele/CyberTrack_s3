@@ -1,7 +1,8 @@
 param(
   [string]$BindAddress = '0.0.0.0',
   [ValidateRange(1, 65535)][int]$Port = 8766,
-  [string]$Python311 = ''
+  [string]$Python311 = '',
+  [switch]$SetupOnly
 )
 $ErrorActionPreference = 'Stop'
 $serviceRoot = $PSScriptRoot
@@ -35,5 +36,6 @@ if (-not (Test-Path -LiteralPath $venvPython)) {
 Assert-Python311 $venvPython
 & $venvPython -m pip install --disable-pip-version-check -r (Join-Path $serviceRoot 'requirements.txt')
 if ($LASTEXITCODE -ne 0) { throw 'QR dependency installation failed.' }
+if ($SetupOnly) { exit 0 }
 & $venvPython (Join-Path $serviceRoot 'service.py') --host $BindAddress --port $Port
 exit $LASTEXITCODE

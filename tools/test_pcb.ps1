@@ -27,6 +27,8 @@ try {
   if (Test-Path -LiteralPath $python) {
     & $python -m unittest discover -s "$root/voice_service" -p 'test_*.py' -v
     if ($LASTEXITCODE -ne 0) { throw 'Voice service tests failed' }
+    & $python "$root/tools/test_pcb_coexist.py" -v
+    if ($LASTEXITCODE -ne 0) { throw 'Voice/QR simultaneous protocol test failed' }
   } else { Write-Warning 'Voice Python environment missing: service tests NOT RUN. See setup_voice_service.ps1.' }
 } finally {
   Remove-Item -LiteralPath $temporary -Recurse -Force

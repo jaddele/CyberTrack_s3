@@ -3,6 +3,21 @@
 #include <cstdint>
 
 namespace pcb_camera {
+enum class Status : uint8_t { initializing, scanning, notConnected, noQr, invalidId, ok, failure };
+
+// Content rejection is a healthy camera/service exchange, never a drive input.
+class ServiceHealth {
+ public:
+  void reply(Status value, uint32_t now) {
+    confirmed_ = value == Status::ok || value == Status::noQr || value == Status::invalidId;
+    if (confirmed_) last_ = now;
+  }
+  void disconnect() { confirmed_ = false; }
+  bool ready(uint32_t now) const { return confirmed_ && static_cast<uint32_t>(now - last_) < 3500; }
+ private:
+  bool confirmed_ = false;
+  uint32_t last_ = 0;
+};
 inline bool validIdentifier(const char* text, size_t length) {
   if (!text || length == 0 || length > 64) return false;
   for (size_t i = 0; i < length;) {
