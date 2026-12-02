@@ -10,6 +10,10 @@ backups/
 !.env.example
 secrets/
 include/local_config.h
+include/pcb_config.h
+vision_service/.venv/
+vision_service/**/__pycache__/
+.superpowers/
 voice_service/.venv/
 voice_service/__pycache__/
 voice_service/**/__pycache__/
