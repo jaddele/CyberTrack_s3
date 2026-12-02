@@ -58,7 +58,7 @@ void VoiceLink::setDiagnostics(uint32_t loopMs, uint32_t micFrames,
 
 bool VoiceLink::serviceHealthy() const {
   const uint32_t lastPong = lastPongAt_;
-  return configured_ && WiFi.status() == WL_CONNECTED && socketConnected_ &&
+  return configured_ && !serviceFault_ && WiFi.status() == WL_CONNECTED && socketConnected_ &&
          helloReceived_ && !disconnectedEvent_ &&
          static_cast<uint32_t>(millis() - lastPong) < kHeartbeatTimeoutMs;
 }
@@ -100,6 +100,7 @@ bool VoiceLink::sendPcm(const uint8_t *data, size_t length) {
 
 const char *VoiceLink::status() const {
   if (!configured_) return "SET WIFI / PC ADDRESS";
+  if (serviceFault_) return "VOICE FAULT - RESTART SERVICE";
   if (WiFi.status() != WL_CONNECTED) return "WAITING FOR WIFI";
   if (!socketConnected_) return "WAITING FOR PC SERVICE";
   if (!helloReceived_) return "LOADING VOICE SERVICE";
@@ -120,6 +121,7 @@ void VoiceLink::task() {
   for (;;) {
     if (client_.available()) client_.poll();
     const uint32_t now = millis();
+    if (serviceFault_ && client_.available()) closeConnection(now);
 
     if (socketConnected_ && !helloReceived_ &&
         static_cast<uint32_t>(now - connectedAt) >= kHandshakeTimeoutMs) {
@@ -214,6 +216,7 @@ void VoiceLink::onMessage(websockets::WebsocketsMessage message) {
   if (deserializeJson(incoming, message.data())) return;
   const char *type = incoming["type"] | "";
   if (strcmp(type, "hello") == 0 && incoming["ready"] == true) {
+    serviceFault_ = false; // A new session handshake is the recovery boundary.
     lastPongAt_ = millis();
     disconnectedEvent_ = false;
     helloReceived_ = true;
@@ -224,6 +227,7 @@ void VoiceLink::onMessage(websockets::WebsocketsMessage message) {
     return;
   }
   if (strcmp(type, "transcript") == 0 || strcmp(type, "error") == 0) {
+    if (strcmp(type, "error") == 0 && incoming["fatal"] == true) serviceFault_ = true;
     const char *value = incoming["text"] | "";
     if (strcmp(type, "error") == 0) value = incoming["message"] | "语音服务错误";
     TranscriptMessage transcript = {};

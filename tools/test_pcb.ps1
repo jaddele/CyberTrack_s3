@@ -13,6 +13,11 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'PCB BLE test compilation failed' }
   & $binary
   if ($LASTEXITCODE -ne 0) { throw 'PCB BLE parser/mailbox safety test failed' }
+  $python = Join-Path $root 'voice_service/.venv/Scripts/python.exe'
+  if (Test-Path -LiteralPath $python) {
+    & $python -m unittest discover -s "$root/voice_service" -p 'test_*.py' -v
+    if ($LASTEXITCODE -ne 0) { throw 'Voice service tests failed' }
+  } else { Write-Warning 'Voice Python environment missing: service tests NOT RUN. See setup_voice_service.ps1.' }
 } finally {
   Remove-Item -LiteralPath $temporary -Recurse -Force
 }

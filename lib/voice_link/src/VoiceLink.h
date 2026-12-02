@@ -54,6 +54,7 @@ class VoiceLink {
   volatile bool socketConnected_ = false;
   volatile bool allowReconnect_ = true;
   volatile bool configured_ = false;
+  volatile bool serviceFault_ = false;
   volatile bool disconnectedEvent_ = false;
 };
 }  // namespace cybertrack

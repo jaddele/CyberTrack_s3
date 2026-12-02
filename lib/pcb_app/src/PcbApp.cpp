@@ -5,6 +5,13 @@
 #include "PcbDisplay.h"
 #include "AudioInput.h"
 #include "AudioOutput.h"
+#if CYBERTRACK_PCB_STAGE == 4 || CYBERTRACK_PCB_STAGE == 6
+#define PCB_HAS_VOICE 1
+#include <WiFi.h>
+#include <WiFiClientSecure.h>
+#include <HTTPClient.h>
+#include "VoiceLink.h"
+#endif
 #if CYBERTRACK_PCB_STAGE >= 3
 #include "PcbBle.h"
 #endif
@@ -27,17 +34,27 @@ AudioOutput speaker;
 bool micReady = false, speakerReady = false, screenReady = false;
 bool micAttempted = false, speakerAttempted = false;
 uint32_t lastPaint = 0;
+#ifdef PCB_HAS_VOICE
+VoiceLink voice;
+bool voiceStarted = false, greetingRequested = false;
+uint32_t audioAt = 0, lastMicAt = 0;
+#endif
 #if CYBERTRACK_PCB_STAGE >= 3
 PcbBle ble;
 bool bleReady = false;
-void serviceBle(uint32_t now, bool ready) {
-  if (!bleReady) { motor.stop(); return; }
-  ble.poll();
-  if (ble.consumeDisconnect() || !ble.connected() || !ready) motor.stop();
+void serviceBle(bool ready) {
+  if (!bleReady) return; // Motor starts disabled; a failed BLE init never enables it.
+  if (ble.consumeDisconnect() || !ble.connected() || !ready) {
+    if (motor.status().left || motor.status().right) motor.stop();
+  }
+  ble.poll(); // Advertising restart happens after the disconnect stop.
   PcbBleCommand command;
   for (unsigned n = 0; n < 10 && ble.takeCommand(command); ++n) {
+    // The BLE callback can run after loop entry. Age against a clock read AFTER
+    // dequeue, otherwise a 1ms-newer packet wraps unsigned subtraction.
+    const uint32_t acceptedAt = millis();
     if (command.type != PcbBleCommandType::Drive || !ready || !ble.connected() ||
-        static_cast<uint32_t>(now - command.receivedAtMs) >= 750) motor.stop();
+        static_cast<uint32_t>(acceptedAt - command.receivedAtMs) >= 750) motor.stop();
     else motor.setWheels(command.left, command.right, command.receivedAtMs);
   }
 }
@@ -111,6 +128,15 @@ void pcbSetup() {
   bleReady = ble.begin();
   if (!bleReady) strlcpy(screen.phase, "BLE INIT FAILED", sizeof(screen.phase));
 #endif
+#ifdef PCB_HAS_VOICE
+  strlcpy(screen.title, "PCB M04 VOICE + BLE", sizeof(screen.title));
+  startMic();
+  // Initialize, but schedule the greeting later; recording runs through playback.
+  speakerAttempted = true;
+  speakerReady = speaker.begin(PCB_GREETING_VOLUME);
+  voiceStarted = voice.begin();
+  audioAt = lastMicAt = millis();
+#endif
 }
 void pcbLoop() {
   const uint32_t now = millis();
@@ -132,16 +158,36 @@ void pcbLoop() {
   else strlcpy(screen.phase, demo.status(), sizeof(screen.phase));
 #endif
 #if CYBERTRACK_PCB_STAGE >= 3
-  serviceBle(now, screenReady && motor.status().healthy);
+  bool ready = screenReady && motor.status().healthy;
+#ifdef PCB_HAS_VOICE
+  ready = ready && micReady && speakerReady && voiceStarted && voice.serviceHealthy() &&
+          static_cast<uint32_t>(now - lastMicAt) < 1000 && speaker.state() != GreetingState::Failed;
+#endif
+  serviceBle(ready);
   strlcpy(screen.phase, bleReady ? (ble.connected() ? "BLE CONTROL / 750ms STOP" : "BLE WAIT - STOPPED") : "BLE FAILED - STOPPED", sizeof(screen.phase));
   strlcpy(screen.network, "CyberTrack-S3 F1..3 B/L/R S", sizeof(screen.network));
 #endif
   AudioFrame frame;
   for (unsigned n = 0; micReady && n < 6 && mic.receive(frame); ++n) {
     screen.ac = frame.acRms; screen.dc = frame.dcOffset;
+#ifdef PCB_HAS_VOICE
+    lastMicAt = now;
+    voice.sendPcm(reinterpret_cast<const uint8_t *>(frame.samples), sizeof(frame.samples));
+#endif
   }
   screen.audio = micReady;
   screen.mic = mic.framesCaptured();
+#ifdef PCB_HAS_VOICE
+  String transcript;
+  if (voice.takeTranscript(transcript)) strlcpy(screen.transcript, transcript.c_str(), sizeof(screen.transcript));
+  screen.tx = voice.sentFrames(); screen.text = voice.transcriptCount();
+  strlcpy(screen.network, voice.status(), sizeof(screen.network));
+  if (!greetingRequested && micReady && speakerReady && static_cast<uint32_t>(now - audioAt) >= 10000) {
+    greetingRequested = true; speaker.requestGreeting();
+  }
+  if (!micReady || !speakerReady || static_cast<uint32_t>(now - lastMicAt) >= 1000 || speaker.state() == GreetingState::Failed)
+    strlcpy(screen.phase, "AUDIO FAULT - MOTORS OFF", sizeof(screen.phase));
+#endif
   const auto &s = motor.status();
   snprintf(screen.hardware, sizeof(screen.hardware), "L%+d R%+d MCP %s", s.left, s.right, pcbMotionErrorName(s.error));
   if (static_cast<uint32_t>(now - lastPaint) >= 250) {

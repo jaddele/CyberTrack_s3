@@ -5,6 +5,7 @@ import sys
 import tempfile
 import types
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 import websockets
@@ -83,6 +84,18 @@ class VoiceServiceIntegrationTests(unittest.IsolatedAsyncioTestCase):
     async def test_disconnect_closes_session_tasks(self):
         await self.websocket.close()
         await asyncio.wait_for(self.connection_closed.wait(), timeout=1)
+
+    async def test_recognition_exception_reports_critical_error(self):
+        # A responding heartbeat must not disguise a broken recognizer on the car.
+        with patch.object(service, "transcribe_utterance", side_effect=RuntimeError("model failed")):
+            with self.assertLogs("cybertrack.voice", level="ERROR"):
+                await self.send_speech_and_silence()
+                message = await asyncio.wait_for(self.websocket.recv(), timeout=2)
+        import json
+        self.assertEqual(json.loads(message)["type"], "error")
+        self.assertTrue(json.loads(message)["fatal"])
+        await self.websocket.send('{"type":"ping","id":99}')
+        self.assertEqual(json.loads(await self.websocket.recv())["type"], "pong")
 
     async def test_heartbeat_accepts_device_diagnostics(self):
         await self.websocket.send('{"type":"ping","id":12,"diag":{"loop_ms":100,"mic":20,"display":4,"phase":7}}')

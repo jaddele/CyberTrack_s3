@@ -59,7 +59,7 @@ async def serve_client(websocket, model, segmenter=None, capture=None):
                     LOG.info("Recognized a sentence (%d characters)", len(text))
             except Exception:
                 LOG.exception("Transcription failed")
-                await outgoing.put({"type": "error", "message": "语音识别失败"})
+                await outgoing.put({"type": "error", "fatal": True, "message": "语音识别失败"})
             finally:
                 utterances.task_done()
 
