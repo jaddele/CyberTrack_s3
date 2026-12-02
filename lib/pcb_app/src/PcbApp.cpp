@@ -5,6 +5,9 @@
 #include "PcbDisplay.h"
 #include "AudioInput.h"
 #include "AudioOutput.h"
+#if CYBERTRACK_PCB_STAGE >= 3
+#include "PcbBle.h"
+#endif
 #include "../../../include/PcbBoard.h"
 #if __has_include("../../../include/pcb_config.h")
 #include "../../../include/pcb_config.h"
@@ -24,6 +27,21 @@ AudioOutput speaker;
 bool micReady = false, speakerReady = false, screenReady = false;
 bool micAttempted = false, speakerAttempted = false;
 uint32_t lastPaint = 0;
+#if CYBERTRACK_PCB_STAGE >= 3
+PcbBle ble;
+bool bleReady = false;
+void serviceBle(uint32_t now, bool ready) {
+  if (!bleReady) { motor.stop(); return; }
+  ble.poll();
+  if (ble.consumeDisconnect() || !ble.connected() || !ready) motor.stop();
+  PcbBleCommand command;
+  for (unsigned n = 0; n < 10 && ble.takeCommand(command); ++n) {
+    if (command.type != PcbBleCommandType::Drive || !ready || !ble.connected() ||
+        static_cast<uint32_t>(now - command.receivedAtMs) >= 750) motor.stop();
+    else motor.setWheels(command.left, command.right, command.receivedAtMs);
+  }
+}
+#endif
 #if CYBERTRACK_PCB_STAGE == 2
 StageSequence demo;
 uint32_t demoAt = 0, lastDemoDrive = 0;
@@ -88,6 +106,11 @@ void pcbSetup() {
   strlcpy(screen.phase, motorReady ? "STOPPED - USB TESTS READY" : "MCP FAULT - PWM OFF", sizeof(screen.phase));
   Serial.println("PCB M01: i=I2C, m=mic, s=speaker, r/R=right+/-, l/L=left+/-, 0=stop");
   Serial.println("Each wheel command expires at 750ms. Directions/duty UNCALIBRATED.");
+#if CYBERTRACK_PCB_STAGE >= 3
+  strlcpy(screen.title, "PCB M03 BLE", sizeof(screen.title));
+  bleReady = ble.begin();
+  if (!bleReady) strlcpy(screen.phase, "BLE INIT FAILED", sizeof(screen.phase));
+#endif
 }
 void pcbLoop() {
   const uint32_t now = millis();
@@ -107,6 +130,11 @@ void pcbLoop() {
   if (elapsed < 5000 && !demo.done() && !demo.fault())
     snprintf(screen.phase, sizeof(screen.phase), "START IN %lus", (5000UL - elapsed + 999) / 1000);
   else strlcpy(screen.phase, demo.status(), sizeof(screen.phase));
+#endif
+#if CYBERTRACK_PCB_STAGE >= 3
+  serviceBle(now, screenReady && motor.status().healthy);
+  strlcpy(screen.phase, bleReady ? (ble.connected() ? "BLE CONTROL / 750ms STOP" : "BLE WAIT - STOPPED") : "BLE FAILED - STOPPED", sizeof(screen.phase));
+  strlcpy(screen.network, "CyberTrack-S3 F1..3 B/L/R S", sizeof(screen.network));
 #endif
   AudioFrame frame;
   for (unsigned n = 0; micReady && n < 6 && mic.receive(frame); ++n) {
