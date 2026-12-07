@@ -9,7 +9,8 @@ enum class GreetingState : uint8_t { Idle, Queued, Playing, Done, Failed };
 class AudioOutput {
  public:
   bool begin(uint8_t volumePercent = 10);
-  bool requestGreeting();
+  // M01 can explicitly replay a completed test. Automatic greetings remain one-shot.
+  bool requestGreeting(bool allowReplay = false);
   GreetingState state() const { return state_; }
 
  private:

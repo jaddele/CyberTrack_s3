@@ -84,12 +84,27 @@ void startMic() {
   if (!micAttempted) { micAttempted = true; micReady = mic.begin(); }
   strlcpy(screen.phase, micReady ? "MIC OK - SPEAK NOW" : "MIC INIT FAILED", sizeof(screen.phase));
 }
+const char *speakerStatus() {
+  if (!speakerAttempted) return "NOT STARTED";
+  if (!speakerReady) return "INIT FAILED";
+  switch (speaker.state()) {
+    case GreetingState::Idle: return "READY";
+    case GreetingState::Queued: return "QUEUED";
+    case GreetingState::Playing: return "PLAYING";
+    case GreetingState::Done: return "I2S TX DONE";
+    case GreetingState::Failed: return "I2S TX FAILED";
+  }
+  return "UNKNOWN";
+}
 void startSpeaker() {
+  motor.stop();
   if (!speakerAttempted) {
     speakerAttempted = true; speakerReady = speaker.begin(PCB_GREETING_VOLUME);
   }
-  if (speakerReady) speaker.requestGreeting();
-  strlcpy(screen.phase, speakerReady ? "GREETING (ONCE)" : "AMP INIT FAILED", sizeof(screen.phase));
+  const bool queued = speakerReady && speaker.requestGreeting(true);
+  snprintf(screen.phase, sizeof(screen.phase), "SPK: %s", speakerStatus());
+  Serial.printf("M01 SPK: request=%s; state=%s; level=%d%%\n",
+                queued ? "QUEUED" : "REJECTED", speakerStatus(), PCB_GREETING_VOLUME);
 }
 void inspectBus() {
   motor.stop();
@@ -122,6 +137,8 @@ void benchCommand(char command) {
       Serial.printf("M01 STATUS: uptime=%lu ms; L=%d R=%d; MCP=%s; display_task=%s\n",
           static_cast<unsigned long>(millis()), motor.status().left, motor.status().right,
           pcbMotionErrorName(motor.status().error), screenReady ? "created" : "failed");
+      Serial.printf("M01 AUDIO: mic_frames=%lu; AC=%u; speaker=%s\n",
+          static_cast<unsigned long>(mic.framesCaptured()), screen.ac, speakerStatus());
       break;
     case 'r': motor.setWheels(0, PCB_MOTOR_DUTY, now); break;
     case 'R': motor.setWheels(0, -PCB_MOTOR_DUTY, now); break;
@@ -246,6 +263,10 @@ void pcbLoop() {
   snprintf(screen.hardware, sizeof(screen.hardware), "L%+d R%+d MCP %s", s.left, s.right, pcbMotionErrorName(s.error));
   if (static_cast<uint32_t>(now - lastPaint) >= 250) {
     lastPaint = now;
+#if CYBERTRACK_PCB_STAGE == 1
+    if (strncmp(screen.phase, "SPK: ", 5) == 0)
+      snprintf(screen.phase, sizeof(screen.phase), "SPK: %s", speakerStatus());
+#endif
     if (screenReady) display.show(screen);
   }
   delay(2); // Yield; wheel timing never depends on a blocking multi-second delay.

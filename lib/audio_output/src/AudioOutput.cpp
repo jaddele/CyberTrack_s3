@@ -46,8 +46,10 @@ bool AudioOutput::begin(uint8_t volumePercent) {
                                  &taskHandle_, 1) == pdPASS;
 }
 
-bool AudioOutput::requestGreeting() {
-  if (!taskHandle_ || state_ != GreetingState::Idle) return false;
+bool AudioOutput::requestGreeting(bool allowReplay) {
+  const GreetingState current = state_;
+  const bool finished = current == GreetingState::Done || current == GreetingState::Failed;
+  if (!taskHandle_ || (current != GreetingState::Idle && !(allowReplay && finished))) return false;
   state_ = GreetingState::Queued;
   xTaskNotifyGive(taskHandle_);
   return true;
