@@ -98,6 +98,7 @@ void inspectBus() {
   Wire.beginTransmission(pcb_board::kMcpAddress);
   const bool mcp = Wire.endTransmission() == 0;
   snprintf(screen.phase, sizeof(screen.phase), "I2C: MCP %s RANGE %s", mcp ? "ACK" : "NO", range ? "ACK" : "NO");
+  Serial.printf("M01 I2C: MCP 0x20 %s; RANGE 0x29 %s\n", mcp ? "ACK" : "NO", range ? "ACK" : "NO");
   // VL53L0X identification is read-only. ACK alone is not a distance test.
   if (range) {
     Wire.beginTransmission(0x29); Wire.write(0xc0);
@@ -112,6 +113,16 @@ void benchCommand(char command) {
     case 'i': inspectBus(); break;
     case 'm': startMic(); break;
     case 's': startSpeaker(); break;
+    case 'c':
+      motor.stop(); screen.colorTest = true;
+      Serial.println("M01 DISPLAY: STATIC RGBW TEST; PWM OFF. u=return to UI");
+      break;
+    case 'u': screen.colorTest = false; Serial.println("M01 DISPLAY: UI"); break;
+    case '?':
+      Serial.printf("M01 STATUS: uptime=%lu ms; L=%d R=%d; MCP=%s; display_task=%s\n",
+          static_cast<unsigned long>(millis()), motor.status().left, motor.status().right,
+          pcbMotionErrorName(motor.status().error), screenReady ? "created" : "failed");
+      break;
     case 'r': motor.setWheels(0, PCB_MOTOR_DUTY, now); break;
     case 'R': motor.setWheels(0, -PCB_MOTOR_DUTY, now); break;
     case 'l': motor.setWheels(PCB_MOTOR_DUTY, 0, now); break;
@@ -140,6 +151,7 @@ void pcbSetup() {
   strlcpy(screen.phase, motorReady ? "STOPPED - USB TESTS READY" : "MCP FAULT - PWM OFF", sizeof(screen.phase));
   Serial.println("PCB M01: i=I2C, m=mic, s=speaker, r/R=right+/-, l/L=left+/-, 0=stop");
   Serial.println("Each wheel command expires at 750ms. Directions/duty UNCALIBRATED.");
+  Serial.println("M01 display diagnostics: c=static RGBW, u=UI, ?=status (no motion)");
 #if CYBERTRACK_PCB_STAGE >= 3
   strlcpy(screen.title, "PCB M03 BLE", sizeof(screen.title));
   strlcpy(screen.hint, "BLE: F1..3 B/L/R1..3 S", sizeof(screen.hint));

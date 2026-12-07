@@ -18,6 +18,7 @@ struct PcbScreen {
   int16_t dc = 0;
   uint32_t mic = 0, tx = 0, text = 0;
   bool audio = false;
+  bool colorTest = false;
 };
 
 class PcbDisplay {
@@ -33,6 +34,7 @@ class PcbDisplay {
   static void entry(void *self);
   void task();
   void render(const PcbScreen &screen);
+  void renderColorTest();
   SPIClass spi_{FSPI};
   Panel panel_{&spi_};
   U8G2_FOR_ADAFRUIT_GFX chinese_;

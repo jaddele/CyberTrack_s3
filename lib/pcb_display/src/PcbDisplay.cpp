@@ -28,9 +28,34 @@ void PcbDisplay::show(const PcbScreen &screen) {
 void PcbDisplay::entry(void *self) { static_cast<PcbDisplay *>(self)->task(); }
 void PcbDisplay::task() {
   PcbScreen screen;
+  bool colorTestDrawn = false;
   for (;;) {
-    if (xQueueReceive(queue_, &screen, pdMS_TO_TICKS(250)) == pdTRUE) render(screen);
+    if (xQueueReceive(queue_, &screen, pdMS_TO_TICKS(250)) == pdTRUE) {
+      if (screen.colorTest) {
+        if (!colorTestDrawn) renderColorTest();
+        colorTestDrawn = true;
+      } else {
+        colorTestDrawn = false;
+        render(screen);
+      }
+      // At 1MHz, a full redraw outlasts the producer's 250ms interval. The
+      // mailbox may therefore never empty. Block for a tick after each frame
+      // so IDLE0 can run and service the watchdog; taskYIELD() is insufficient
+      // because the idle task has a lower priority than this display task.
+      vTaskDelay(1);
+    }
   }
+}
+void PcbDisplay::renderColorTest() {
+  // Reinitialize after power has settled, then hold a single static frame.
+  // Tests the same SPI pins/mode/clock without queue-driven UI redraws/fonts.
+  panel_.init(240, 240, SPI_MODE3);
+  panel_.setRotation(2);
+  panel_.fillRect(0, 0, 120, 120, 0xf800);
+  panel_.fillRect(120, 0, 120, 120, 0x07e0);
+  panel_.fillRect(0, 120, 120, 120, 0x001f);
+  panel_.fillRect(120, 120, 120, 120, 0xffff);
+  panel_.drawRect(0, 0, 240, 240, 0);
 }
 void PcbDisplay::render(const PcbScreen &s) {
   // Small nonoverlapping bands; erase each before drawing (no stale digits).
