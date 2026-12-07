@@ -121,6 +121,21 @@ void inspectBus() {
       Serial.printf("RANGE model register C0=0x%02X (expected VL53L0X EE)\n", Wire.read());
   }
 }
+#if CYBERTRACK_PCB_STAGE == 1
+void reportMotorPins() {
+  // MCP23008 GPIO (0x09) reads the pin levels, unlike the output latch.
+  Wire.beginTransmission(pcb_board::kMcpAddress);
+  Wire.write(0x09);
+  if (Wire.endTransmission(false) != 0 ||
+      Wire.requestFrom(pcb_board::kMcpAddress, static_cast<uint8_t>(1)) != 1) {
+    Serial.println("M01 MOTOR GPIO: MCP READ FAILED");
+    return;
+  }
+  const unsigned pins = Wire.read();
+  Serial.printf("M01 MOTOR GPIO: MCP=0x%02X; STBY=%u; AIN1=%u AIN2=%u\n",
+                pins, (pins >> 4) & 1, pins & 1, (pins >> 1) & 1);
+}
+#endif
 void benchCommand(char command) {
   const uint32_t now = millis();
   switch (command) {
@@ -139,11 +154,17 @@ void benchCommand(char command) {
           pcbMotionErrorName(motor.status().error), screenReady ? "created" : "failed");
       Serial.printf("M01 AUDIO: mic_frames=%lu; AC=%u; speaker=%s\n",
           static_cast<unsigned long>(mic.framesCaptured()), screen.ac, speakerStatus());
+#if CYBERTRACK_PCB_STAGE == 1
+      reportMotorPins();
+#endif
       break;
     case 'r': motor.setWheels(0, PCB_MOTOR_DUTY, now); break;
     case 'R': motor.setWheels(0, -PCB_MOTOR_DUTY, now); break;
     case 'l': motor.setWheels(PCB_MOTOR_DUTY, 0, now); break;
     case 'L': motor.setWheels(-PCB_MOTOR_DUTY, 0, now); break;
+#if CYBERTRACK_PCB_STAGE == 1
+    case 'h': motor.setWheels(0, 255, now); break;  // Explicit right-wheel startup comparison.
+#endif
     default: break;
   }
 }
@@ -169,6 +190,9 @@ void pcbSetup() {
   Serial.println("PCB M01: i=I2C, m=mic, s=speaker, r/R=right+/-, l/L=left+/-, 0=stop");
   Serial.println("Each wheel command expires at 750ms. Directions/duty UNCALIBRATED.");
   Serial.println("M01 display diagnostics: c=static RGBW, u=UI, ?=status (no motion)");
+#if CYBERTRACK_PCB_STAGE == 1
+  Serial.println("M01 bench: h=right 255 for 750ms (lift wheels first)");
+#endif
 #if CYBERTRACK_PCB_STAGE >= 3
   strlcpy(screen.title, "PCB M03 BLE", sizeof(screen.title));
   strlcpy(screen.hint, "BLE: F1..3 B/L/R1..3 S", sizeof(screen.hint));
