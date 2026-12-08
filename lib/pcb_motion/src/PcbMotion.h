@@ -17,6 +17,9 @@ class PcbMotion : private PcbMotionIo {
   bool setWheels(int left, int right, uint32_t now) {
     return controller_.setWheels(left, right, now);
   }
+  bool setBenchWheel(int left, int right, uint32_t now) {
+    return controller_.setBenchWheel(left, right, now);
+  }
   void stop() { controller_.stop(); }
   void tick(uint32_t now) { controller_.tick(now); }
   const PcbMotionStatus &status() const { return controller_.status(); }

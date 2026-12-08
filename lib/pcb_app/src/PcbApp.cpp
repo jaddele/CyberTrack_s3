@@ -164,11 +164,11 @@ void benchCommand(char command) {
     case 'l': motor.setWheels(PCB_MOTOR_DUTY, 0, now); break;
     case 'L': motor.setWheels(-PCB_MOTOR_DUTY, 0, now); break;
 #if CYBERTRACK_PCB_STAGE == 1
-    // Explicit single-wheel startup checks, all subject to the regular timeout.
-    case 'h': motor.setWheels(0, 255, now); break;
-    case 'H': motor.setWheels(0, -255, now); break;
-    case 'j': motor.setWheels(255, 0, now); break;
-    case 'J': motor.setWheels(-255, 0, now); break;
+    // Explicit single-wheel startup checks, all with a 2-second bench limit.
+    case 'h': motor.setBenchWheel(0, 255, now); break;
+    case 'H': motor.setBenchWheel(0, -255, now); break;
+    case 'j': motor.setBenchWheel(255, 0, now); break;
+    case 'J': motor.setBenchWheel(-255, 0, now); break;
 #endif
     default: break;
   }
@@ -193,10 +193,10 @@ void pcbSetup() {
 #endif
   strlcpy(screen.phase, motorReady ? "STOPPED - USB TESTS READY" : "MCP FAULT - PWM OFF", sizeof(screen.phase));
   Serial.println("PCB M01: i=I2C, m=mic, s=speaker, r/R=right+/-, l/L=left+/-, 0=stop");
-  Serial.println("Each wheel command expires at 750ms. Directions/duty UNCALIBRATED.");
+  Serial.println("r/R/l/L expire at 750ms. Directions/duty UNCALIBRATED.");
   Serial.println("M01 display diagnostics: c=static RGBW, u=UI, ?=status (no motion)");
 #if CYBERTRACK_PCB_STAGE == 1
-  Serial.println("M01 bench: h/H=right +/-, j/J=left +/-, 255 for 750ms (lift wheels first)");
+  Serial.println("M01 bench: h/H=right +/-, j/J=left +/-, 255 for 2000ms (lift wheels first)");
 #endif
 #if CYBERTRACK_PCB_STAGE >= 3
   strlcpy(screen.title, "PCB M03 BLE", sizeof(screen.title));

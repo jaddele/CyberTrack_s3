@@ -125,6 +125,19 @@ void timeout() {
   motor.tick(3350); assert(motor.status().left == 0);
 }
 
+void bench_timeout() {
+  Board board; PcbMotionController motor(board); assert(motor.begin());
+  const uint32_t start = UINT32_MAX - 100;
+  assert(!motor.setBenchWheel(255, 255, start));
+  assert(motor.setBenchWheel(0, 255, start));
+  motor.tick(start + 1999); assert(motor.status().right == 255);
+  motor.tick(start + 2000); assert(motor.status().right == 0);
+  assert(board.events.back().kind == 'I' && board.events.back().b == 0);
+  // A subsequent ordinary request uses its own 750ms watchdog again.
+  assert(motor.setWheels(80, 0, 2500));
+  motor.tick(3250); assert(motor.status().left == 0);
+}
+
 // Catches repeating the one-shot, starting late after blocked loop, and readiness loss.
 void demo_sequence() {
   StageSequence seq;
@@ -150,6 +163,6 @@ void demo_sequence() {
   assert(moving_fault.update(5002, true).left == 0);
 }
 int main() {
-  mapping(); safe_begin_and_drive(); fault_latches(); timeout(); demo_sequence();
+  mapping(); safe_begin_and_drive(); fault_latches(); timeout(); bench_timeout(); demo_sequence();
   std::cout << "PCB motion: mapping, safe start, I2C faults, timeout, one-shot demo passed\n";
 }

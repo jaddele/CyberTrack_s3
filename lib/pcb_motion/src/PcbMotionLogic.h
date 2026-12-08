@@ -79,6 +79,39 @@ class PcbMotionController {
   }
 
   bool setWheels(int left, int right, uint32_t now) {
+    return applyWheels(left, right, now, kControlTimeoutMs);
+  }
+
+  // M01 visual inspection permits exactly one moving wheel for 2 seconds.
+  bool setBenchWheel(int left, int right, uint32_t now) {
+    if ((left == 0) == (right == 0)) return false;
+    return applyWheels(left, right, now, kBenchTimeoutMs);
+  }
+
+  void stop() {
+    io_.pwm(0, 0);
+    status_.left = status_.right = 0;
+    command_active_ = false;
+    if (bus_started_) write(kOlat, 0);
+    // A successful stop never clears an existing fault; only begin() may do that.
+  }
+
+  // Call regularly from the caller's loop. Timeout coasts in standby, not a fault.
+  void tick(uint32_t now) {
+    if (command_active_ && static_cast<uint32_t>(now - last_command_) >= timeout_ms_)
+      stop();
+  }
+
+  const PcbMotionStatus &status() const { return status_; }
+
+ private:
+  static constexpr uint32_t kControlTimeoutMs = 750;
+  static constexpr uint32_t kBenchTimeoutMs = 2000;
+  static constexpr uint8_t kIodir = 0x00;
+  static constexpr uint8_t kOlat = 0x0a;
+  static constexpr uint8_t kStby = 0x10;
+
+  bool applyWheels(int left, int right, uint32_t now, uint32_t timeoutMs) {
     if (!status_.healthy) {
       io_.pwm(0, 0);
       return false;
@@ -96,30 +129,10 @@ class PcbMotionController {
     status_.left = output.left;
     status_.right = output.right;
     last_command_ = now;
+    timeout_ms_ = timeoutMs;
     command_active_ = true;
     return true;
   }
-
-  void stop() {
-    io_.pwm(0, 0);
-    status_.left = status_.right = 0;
-    command_active_ = false;
-    if (bus_started_) write(kOlat, 0);
-    // A successful stop never clears an existing fault; only begin() may do that.
-  }
-
-  // Call regularly from the caller's loop. Timeout coasts in standby, not a fault.
-  void tick(uint32_t now) {
-    if (command_active_ && static_cast<uint32_t>(now - last_command_) >= 750)
-      stop();
-  }
-
-  const PcbMotionStatus &status() const { return status_; }
-
- private:
-  static constexpr uint8_t kIodir = 0x00;
-  static constexpr uint8_t kOlat = 0x0a;
-  static constexpr uint8_t kStby = 0x10;
 
   bool write(uint8_t reg, uint8_t value) {
     const uint8_t error = io_.writeRegister(reg, value);
@@ -143,6 +156,7 @@ class PcbMotionController {
   PcbMotionConfig config_;
   PcbMotionStatus status_;
   uint32_t last_command_ = 0;
+  uint32_t timeout_ms_ = kControlTimeoutMs;
   bool command_active_ = false;
   bool bus_started_ = false;
 };
