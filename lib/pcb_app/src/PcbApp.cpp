@@ -132,8 +132,9 @@ void reportMotorPins() {
     return;
   }
   const unsigned pins = Wire.read();
-  Serial.printf("M01 MOTOR GPIO: MCP=0x%02X; STBY=%u; AIN1=%u AIN2=%u\n",
-                pins, (pins >> 4) & 1, pins & 1, (pins >> 1) & 1);
+  Serial.printf("M01 MOTOR GPIO: MCP=0x%02X; STBY=%u; AIN1=%u AIN2=%u; BIN1=%u BIN2=%u\n",
+                pins, (pins >> 4) & 1, pins & 1, (pins >> 1) & 1,
+                (pins >> 2) & 1, (pins >> 3) & 1);
 }
 #endif
 void benchCommand(char command) {
@@ -163,7 +164,11 @@ void benchCommand(char command) {
     case 'l': motor.setWheels(PCB_MOTOR_DUTY, 0, now); break;
     case 'L': motor.setWheels(-PCB_MOTOR_DUTY, 0, now); break;
 #if CYBERTRACK_PCB_STAGE == 1
-    case 'h': motor.setWheels(0, 255, now); break;  // Explicit right-wheel startup comparison.
+    // Explicit single-wheel startup checks, all subject to the regular timeout.
+    case 'h': motor.setWheels(0, 255, now); break;
+    case 'H': motor.setWheels(0, -255, now); break;
+    case 'j': motor.setWheels(255, 0, now); break;
+    case 'J': motor.setWheels(-255, 0, now); break;
 #endif
     default: break;
   }
@@ -191,7 +196,7 @@ void pcbSetup() {
   Serial.println("Each wheel command expires at 750ms. Directions/duty UNCALIBRATED.");
   Serial.println("M01 display diagnostics: c=static RGBW, u=UI, ?=status (no motion)");
 #if CYBERTRACK_PCB_STAGE == 1
-  Serial.println("M01 bench: h=right 255 for 750ms (lift wheels first)");
+  Serial.println("M01 bench: h/H=right +/-, j/J=left +/-, 255 for 750ms (lift wheels first)");
 #endif
 #if CYBERTRACK_PCB_STAGE >= 3
   strlcpy(screen.title, "PCB M03 BLE", sizeof(screen.title));
