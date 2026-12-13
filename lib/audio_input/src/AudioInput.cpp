@@ -63,6 +63,7 @@ void AudioInput::task() {
     const esp_err_t result = i2s_read(kMicPort, frame.samples, kFrameBytes,
                                       &bytesRead, portMAX_DELAY);
     if (result != ESP_OK || bytesRead != kFrameBytes) continue;
+    frame.capturedAt = millis();
 
     int64_t sumSamples = 0;
     for (size_t i = 0; i < kAudioFrameSamples; ++i) {

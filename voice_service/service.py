@@ -12,6 +12,7 @@ import websockets
 from faster_whisper import WhisperModel
 
 from capture import RawPcmCapture
+from drive import parse_drive
 from audio_processing import prepare_pcm_for_recognition
 from protocol import AudioSegmenter, FRAME_BYTES, SAMPLE_RATE
 
@@ -43,6 +44,9 @@ async def serve_client(websocket, model, segmenter=None, capture=None):
     utterances = asyncio.Queue(maxsize=2)
     outgoing = asyncio.Queue(maxsize=12)
     last_diagnostic_log = 0.0
+    first_ms = None
+    timed_session = None
+    sequence = 0
 
     async def send_messages():
         while True:
@@ -51,12 +55,21 @@ async def serve_client(websocket, model, segmenter=None, capture=None):
 
     async def recognize_audio():
         while True:
-            pcm = await utterances.get()
+            pcm, start_ms, end_ms, number = await utterances.get()
             try:
+                started = asyncio.get_running_loop().time()
                 text = await asyncio.to_thread(transcribe_utterance, model, pcm)
                 if text:
-                    await outgoing.put({"type": "transcript", "text": text})
-                    LOG.info("Recognized a sentence (%d characters)", len(text))
+                    reply = {"type": "transcript", "text": text, "id": number}
+                    drive = parse_drive(text) if start_ms is not None else None
+                    # A later completed utterance may be a stop. Never start a
+                    # direction from an earlier turn still waiting for Whisper.
+                    if drive and (drive["action"] == "S" or number == sequence):
+                        reply["drive"] = dict(drive, start=start_ms, end=end_ms)
+                    await outgoing.put(reply)
+                    LOG.info("Sentence %d: recognition %.0f ms, request=%s", number,
+                             (asyncio.get_running_loop().time() - started) * 1000,
+                             reply.get("drive", {}).get("action", "subtitle"))
             except Exception:
                 LOG.exception("Transcription failed")
                 await outgoing.put({"type": "error", "fatal": True, "message": "语音识别失败"})
@@ -65,13 +78,22 @@ async def serve_client(websocket, model, segmenter=None, capture=None):
 
     sender = asyncio.create_task(send_messages())
     recognizer = asyncio.create_task(recognize_audio())
-    await outgoing.put({"type": "hello", "ready": True, "protocol": 1})
+    await outgoing.put({"type": "hello", "ready": True, "protocol": 1, "voice_drive": 1})
     try:
         async for message in websocket:
             if isinstance(message, bytes):
-                if len(message) != FRAME_BYTES:
+                # New cars prepend their own millis() to PCM. Keep legacy 640-byte
+                # streams subtitle-only. Never mix the formats within an utterance.
+                timed = len(message) == FRAME_BYTES + 4
+                if (not timed and len(message) != FRAME_BYTES) or (
+                    timed_session is not None and timed_session != timed
+                ):
                     await outgoing.put({"type": "error", "message": "PCM 帧长度错误"})
                     continue
+                timed_session = timed
+                stamp = int.from_bytes(message[:4], "little") if timed else None
+                if timed:
+                    message = message[4:]
                 if capture is not None:
                     result = capture.push(message)
                     if result:
@@ -80,12 +102,20 @@ async def serve_client(websocket, model, segmenter=None, capture=None):
                             "Microphone recording complete: %s",
                             result,
                         )
+                if not segmenter.buffered_bytes:
+                    first_ms = stamp
                 pcm = segmenter.push(message, asyncio.get_running_loop().time() * 1000)
                 if pcm:
+                    sequence += 1
+                    start_ms = first_ms
+                    # A forced 8 s split isn't a complete command. Suppress both
+                    # fragments until a real pause ends the utterance.
+                    if segmenter.buffered_bytes or len(pcm) >= segmenter.max_bytes:
+                        start_ms = first_ms = None
                     if utterances.full():
                         await outgoing.put({"type": "error", "message": "识别忙，丢弃了一段音频"})
                     else:
-                        utterances.put_nowait(pcm)
+                        utterances.put_nowait((pcm, start_ms, stamp, sequence))
                         LOG.info(
                             "Voice segment queued for recognition: %.2f s",
                             len(pcm) / (SAMPLE_RATE * 2),

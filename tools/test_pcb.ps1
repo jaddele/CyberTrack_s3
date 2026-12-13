@@ -8,6 +8,11 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'PCB motion test compilation failed' }
   & $binary
   if ($LASTEXITCODE -ne 0) { throw 'PCB motion safety test failed' }
+  $binary = Join-Path $temporary 'voice-drive.exe'
+  & g++ -std=c++17 -Wall -Wextra -Werror "-I$root/lib/pcb_motion/src" "-I$root/lib/pcb_app/src" "-I$root/lib/voice_link/src" "$root/test/pcb_voice_drive_test.cpp" -o $binary
+  if ($LASTEXITCODE -ne 0) { throw 'Voice drive test compilation failed' }
+  & $binary
+  if ($LASTEXITCODE -ne 0) { throw 'Voice drive safety test failed' }
   $binary = Join-Path $temporary 'ble.exe'
   & g++ -std=c++17 -Wall -Wextra -Werror "-I$root/lib/pcb_ble/src" "$root/test/pcb_ble_test.cpp" "$root/lib/pcb_ble/src/PcbBleProtocol.cpp" -o $binary
   if ($LASTEXITCODE -ne 0) { throw 'PCB BLE test compilation failed' }

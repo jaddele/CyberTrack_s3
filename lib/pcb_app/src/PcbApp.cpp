@@ -11,6 +11,7 @@
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
 #include "VoiceLink.h"
+#include "PcbVoiceDrive.h"
 #endif
 #if CYBERTRACK_PCB_STAGE >= 3
 #include "PcbBle.h"
@@ -52,15 +53,18 @@ void serviceCamera() {
 #endif
 #ifdef PCB_HAS_VOICE
 VoiceLink voice;
+PcbVoiceDrive drive;
+bool stopHeld = false;
+uint32_t stopAt = 0;
 bool voiceStarted = false, greetingRequested = false;
 uint32_t audioAt = 0, lastMicAt = 0;
 #endif
 #if CYBERTRACK_PCB_STAGE >= 3
 PcbBle ble;
 bool bleReady = false;
-void serviceBle(bool ready) {
+void serviceBle(bool ready, bool voiceOwns = false) {
   if (!bleReady) return; // Motor starts disabled; a failed BLE init never enables it.
-  if (ble.consumeDisconnect() || !ble.connected() || !ready) {
+  if (ble.consumeDisconnect() || (!voiceOwns && (!ble.connected() || !ready))) {
     if (motor.status().left || motor.status().right) motor.stop();
   }
   ble.poll(); // Advertising restart happens after the disconnect stop.
@@ -69,10 +73,43 @@ void serviceBle(bool ready) {
     // The BLE callback can run after loop entry. Age against a clock read AFTER
     // dequeue, otherwise a 1ms-newer packet wraps unsigned subtraction.
     const uint32_t acceptedAt = millis();
-    if (command.type != PcbBleCommandType::Drive || !ready || !ble.connected() ||
+#ifdef PCB_HAS_VOICE
+    if (stopHeld) stopAt = acceptedAt;
+#endif
+    if (command.type != PcbBleCommandType::Drive || !ready || voiceOwns || !ble.connected() ||
         static_cast<uint32_t>(acceptedAt - command.receivedAtMs) >= 750) motor.stop();
     else motor.setWheels(command.left, command.right, command.receivedAtMs);
   }
+}
+#endif
+#ifdef PCB_HAS_VOICE
+void serviceControls(bool ready) {
+  VoiceRequest request{};
+  voice.takeDrive(request);
+  const uint32_t now = millis();
+  const bool phone = bleReady && ble.connected();
+  if (request.action == 'S') {
+    stopHeld = true;
+    stopAt = now;
+  }
+  // A held phone button repeats every 250 ms. Require a release after voice stop.
+  if (stopHeld && now - stopAt >= 750) stopHeld = false;
+  const bool playbackDone = speaker.state() == GreetingState::Done;
+  const bool enabled = ready && playbackDone && !stopHeld;
+  const bool voiceOwns = enabled && !phone && voice.driveSupported();
+  drive.update(motor, now, voiceOwns, PCB_MOTOR_DUTY, request);
+  serviceBle(enabled && phone, voiceOwns);
+  const uint32_t remaining = drive.remaining(now);
+  const char *phase = drive.status();
+  if (!motor.status().healthy) phase = "MCP FAULT - PWM OFF";
+  else if (!ready) phase = "WAIT FOR SERVICES - STOPPED";
+  else if (!playbackDone) phase = "WAIT FOR GREETING - STOPPED";
+  else if (stopHeld) phase = "STOPPED";
+  else if (phone) phase = "BLE CONTROL / VOICE STOP";
+  else if (!voice.driveSupported()) phase = "UPDATE PC / SUBTITLES ONLY";
+  if (remaining)
+    snprintf(screen.phase, sizeof(screen.phase), "%s %lums", phase, static_cast<unsigned long>(remaining));
+  else strlcpy(screen.phase, phase, sizeof(screen.phase));
 }
 #endif
 #if CYBERTRACK_PCB_STAGE == 2
@@ -191,11 +228,11 @@ void pcbSetup() {
   demoAt = millis();
   demo.begin(demoAt, motorReady && screenReady, PCB_MOTOR_DUTY);
 #endif
+#if CYBERTRACK_PCB_STAGE == 1
   strlcpy(screen.phase, motorReady ? "STOPPED - USB TESTS READY" : "MCP FAULT - PWM OFF", sizeof(screen.phase));
   Serial.println("PCB M01: i=I2C, m=mic, s=speaker, r/R=right+/-, l/L=left+/-, 0=stop");
   Serial.println("r/R/l/L expire at 750ms. Directions/duty UNCALIBRATED.");
   Serial.println("M01 display diagnostics: c=static RGBW, u=UI, ?=status (no motion)");
-#if CYBERTRACK_PCB_STAGE == 1
   Serial.println("M01 bench: h/H=right +/-, j/J=left +/-, 255 for 2000ms (lift wheels first)");
 #endif
 #if CYBERTRACK_PCB_STAGE >= 3
@@ -205,7 +242,8 @@ void pcbSetup() {
   if (!bleReady) strlcpy(screen.phase, "BLE INIT FAILED", sizeof(screen.phase));
 #endif
 #ifdef PCB_HAS_VOICE
-  strlcpy(screen.title, "PCB M04 VOICE + BLE", sizeof(screen.title));
+  strlcpy(screen.title, "PCB M04 VOICE DRIVE", sizeof(screen.title));
+  strlcpy(screen.qr, "说：小车前进两秒 / 停车", sizeof(screen.qr));
   startMic();
   // Initialize, but schedule the greeting later; recording runs through playback.
   speakerAttempted = true;
@@ -224,7 +262,7 @@ void pcbSetup() {
   strlcpy(screen.qr, cameraStarted ? "QR: initializing" : "QR: SET PC IPV4 / INIT FAILED", sizeof(screen.qr));
 #endif
 #if CYBERTRACK_PCB_STAGE == 6
-  strlcpy(screen.title, "PCB M06 VOICE + QR + BLE", sizeof(screen.title));
+  strlcpy(screen.title, "PCB M06 VOICE DRIVE + QR", sizeof(screen.title));
 #endif
 }
 void pcbLoop() {
@@ -258,9 +296,13 @@ void pcbLoop() {
 #if CYBERTRACK_PCB_STAGE >= 5
   ready = ready && cameraStarted && pcb_camera::serviceHealthy();
 #endif
+#ifdef PCB_HAS_VOICE
+  serviceControls(ready);
+#else
   serviceBle(ready);
   strlcpy(screen.phase, bleReady ? (ble.connected() ? "BLE CONTROL / 750ms STOP" : "BLE WAIT - STOPPED") : "BLE FAILED - STOPPED", sizeof(screen.phase));
   strlcpy(screen.network, "CyberTrack-S3 F1..3 B/L/R S", sizeof(screen.network));
+#endif
 #if CYBERTRACK_PCB_STAGE >= 5
   strlcpy(screen.network, WiFi.status() == WL_CONNECTED ? "WIFI OK / QR PC PORT 8766" : "WAITING FOR WIFI", sizeof(screen.network));
   if (!pcb_camera::serviceHealthy()) strlcpy(screen.phase, "QR NOT READY - MOTORS OFF", sizeof(screen.phase));
@@ -271,7 +313,7 @@ void pcbLoop() {
     screen.ac = frame.acRms; screen.dc = frame.dcOffset;
 #ifdef PCB_HAS_VOICE
     lastMicAt = now;
-    voice.sendPcm(reinterpret_cast<const uint8_t *>(frame.samples), sizeof(frame.samples));
+    voice.sendPcm(reinterpret_cast<const uint8_t *>(frame.samples), sizeof(frame.samples), frame.capturedAt);
 #endif
   }
   screen.audio = micReady;

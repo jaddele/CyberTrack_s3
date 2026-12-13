@@ -17,6 +17,11 @@ const uint32_t kHeartbeatTimeoutMs = 3000;
 const uint32_t kHandshakeTimeoutMs = 10000;
 const uint32_t kReconnectMs = 5000;
 const size_t kPcmFrameBytes = 640;
+struct TimedFrame {
+  uint32_t capturedAt;  // ESP32-S3 little-endian
+  uint8_t samples[kPcmFrameBytes];
+};
+static_assert(sizeof(TimedFrame) == 644, "Unexpected PCM header padding");
 const UBaseType_t kPcmQueueFrames = 8;  // 160 ms; all buffers are bounded.
 }
 
@@ -26,7 +31,11 @@ bool VoiceLink::begin() {
                 CYBERTRACK_VOICE_PORT > 0;
   if (!configured_) return false;
 
-  pcmFrames_ = xQueueCreate(kPcmQueueFrames, kPcmFrameBytes);
+  pcmFrames_ = xQueueCreate(kPcmQueueFrames, sizeof(TimedFrame));
+#if CYBERTRACK_PCB_STAGE == 4 || CYBERTRACK_PCB_STAGE == 6
+  requests_ = xQueueCreate(1, sizeof(VoiceRequest));
+  if (!requests_) return false;
+#endif
   transcripts_ = xQueueCreate(1, sizeof(TranscriptMessage));
   if (!pcmFrames_ || !transcripts_) return false;
 
@@ -85,13 +94,20 @@ bool VoiceLink::takeTranscript(String &text) {
   return true;
 }
 
-bool VoiceLink::sendPcm(const uint8_t *data, size_t length) {
+bool VoiceLink::takeDrive(VoiceRequest &request) {
+  return requests_ && xQueueReceive(requests_, &request, 0) == pdTRUE;
+}
+
+bool VoiceLink::sendPcm(const uint8_t *data, size_t length, uint32_t capturedAt) {
   if (!pcmFrames_ || !data || length != kPcmFrameBytes) return false;
   if (!serviceHealthy()) {
     addDroppedFrames();
     return false;
   }
-  if (xQueueSend(pcmFrames_, data, 0) != pdTRUE) {
+  TimedFrame frame;
+  frame.capturedAt = capturedAt;
+  memcpy(frame.samples, data, length);
+  if (xQueueSend(pcmFrames_, &frame, 0) != pdTRUE) {
     addDroppedFrames();
     return false;
   }
@@ -116,7 +132,7 @@ void VoiceLink::task() {
   uint32_t lastPingAt = 0;
   uint32_t connectedAt = 0;
   uint32_t pingId = 0;
-  uint8_t pcm[kPcmFrameBytes];
+  TimedFrame pcm;
 
   for (;;) {
     if (client_.available()) client_.poll();
@@ -177,9 +193,10 @@ void VoiceLink::task() {
       }
     }
 
-    if (serviceHealthy() && xQueueReceive(pcmFrames_, pcm, 0) == pdTRUE) {
-      if (!client_.sendBinary(reinterpret_cast<const char *>(pcm),
-                              kPcmFrameBytes)) {
+    if (serviceHealthy() && xQueueReceive(pcmFrames_, &pcm, 0) == pdTRUE) {
+      const char *payload = timedPcm_ ? reinterpret_cast<const char *>(&pcm)
+                                      : reinterpret_cast<const char *>(pcm.samples);
+      if (!client_.sendBinary(payload, timedPcm_ ? sizeof(pcm) : kPcmFrameBytes)) {
         addDroppedFrames();  // The frame left the queue but was not sent.
         closeConnection(now);
       } else {
@@ -204,9 +221,9 @@ void VoiceLink::closeConnection(uint32_t now) {
 
 void VoiceLink::discardQueuedPcm() {
   if (!pcmFrames_) return;
-  uint8_t staleFrame[kPcmFrameBytes];
+  TimedFrame staleFrame;
   uint32_t discarded = 0;
-  while (xQueueReceive(pcmFrames_, staleFrame, 0) == pdTRUE) {
+  while (xQueueReceive(pcmFrames_, &staleFrame, 0) == pdTRUE) {
     ++discarded;
   }
   addDroppedFrames(discarded);
@@ -218,6 +235,10 @@ void VoiceLink::onMessage(websockets::WebsocketsMessage message) {
   if (deserializeJson(incoming, message.data())) return;
   const char *type = incoming["type"] | "";
   if (strcmp(type, "hello") == 0 && incoming["ready"] == true) {
+    if (helloReceived_) return;
+    if (requests_) xQueueReset(requests_);
+    lastRequestId_ = 0;
+    timedPcm_ = requests_ && incoming["voice_drive"] == 1;
     serviceFault_ = false; // A new session handshake is the recovery boundary.
     lastPongAt_ = millis();
     disconnectedEvent_ = false;
@@ -240,6 +261,23 @@ void VoiceLink::onMessage(websockets::WebsocketsMessage message) {
     } else {
       ++transcriptCount_;
       strlcpy(transcript.text, value, sizeof(transcript.text));
+      // Subtitles can overwrite each other. A pending stop must survive even
+      // if two commands arrive together, so any mailbox overflow means stop.
+      const uint32_t id = incoming["id"] | 0U;
+      if (timedPcm_ && serviceHealthy() && id > lastRequestId_) {
+        lastRequestId_ = id;
+        JsonObjectConst drive = incoming["drive"].as<JsonObjectConst>();
+        const char *action = drive["action"] | "";
+        if (strlen(action) == 1 && drive["ms"].is<uint32_t>() &&
+            drive["start"].is<uint32_t>() && drive["end"].is<uint32_t>()) {
+          VoiceRequest request{action[0], drive["ms"].as<uint32_t>(),
+                               drive["start"].as<uint32_t>(), drive["end"].as<uint32_t>()};
+          if (xQueueSend(requests_, &request, 0) != pdTRUE) {
+            request.action = 'S';
+            xQueueOverwrite(requests_, &request);
+          }
+        }
+      }
     }
     xQueueOverwrite(transcripts_, &transcript);
   }

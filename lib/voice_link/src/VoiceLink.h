@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 #include <ArduinoWebsockets.h>
+#include "VoiceRequest.h"
 
 namespace cybertrack {
 class VoiceLink {
@@ -10,7 +11,9 @@ class VoiceLink {
   void setReconnectAllowed(bool allowed);
   bool serviceHealthy() const;
   bool takeTranscript(String &text);
-  bool sendPcm(const uint8_t *data, size_t length);
+  bool sendPcm(const uint8_t *data, size_t length, uint32_t capturedAt = 0);
+  bool driveSupported() const { return timedPcm_; }
+  bool takeDrive(VoiceRequest &request);
   uint32_t droppedFrames() const;
   uint32_t sentFrames() const { return sentFrames_; }
   uint32_t transcriptCount() const { return transcriptCount_; }
@@ -36,6 +39,9 @@ class VoiceLink {
   websockets::WebsocketsClient client_;
   QueueHandle_t pcmFrames_ = nullptr;
   QueueHandle_t transcripts_ = nullptr;
+  QueueHandle_t requests_ = nullptr;
+  volatile bool timedPcm_ = false;
+  uint32_t lastRequestId_ = 0;
   TaskHandle_t taskHandle_ = nullptr;
   volatile uint32_t lastPongAt_ = 0;
   uint32_t droppedFrames_ = 0;

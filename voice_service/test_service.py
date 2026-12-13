@@ -1,6 +1,7 @@
 """In-process WebSocket integration tests for the car voice protocol."""
 
 import asyncio
+import json
 import sys
 import tempfile
 import types
@@ -20,6 +21,7 @@ if "faster_whisper" not in sys.modules:
     sys.modules["faster_whisper"] = fake_whisper
 
 import service  # noqa: E402
+from drive import parse_drive
 from capture import RawPcmCapture  # noqa: E402
 from protocol import AudioSegmenter  # noqa: E402
 
@@ -34,6 +36,20 @@ class StubModel:
         if self.delay:
             time.sleep(self.delay)
         return iter([types.SimpleNamespace(text="你好，Jared")]), None
+
+
+class DriveGrammarTests(unittest.TestCase):
+    def test_complete_phrases(self):
+        for phrase, action, ms in [
+            ("小车，前进两秒。", "F", 2000), ("小車後退 ３ 秒！", "B", 3000),
+            ("小车向左转", "L", 1000), ("小车右转一秒", "R", 1000),
+            ("停车", "S", 0), ("小车，停下来", "S", 0),
+        ]:
+            self.assertEqual(parse_drive(phrase), {"action": action, "ms": ms})
+        for phrase in ("你好，Jared，我是你的小智", "前进", "小车不要前进", "小车前进吗",
+                       "小车前进？", "小车前进然后右转", "小车左转4秒", "小车前进0秒",
+                       "我说小车后退", "小车前进1.5秒", "小车前进十秒"):
+            self.assertIsNone(parse_drive(phrase), phrase)
 
 
 class VoiceServiceIntegrationTests(unittest.IsolatedAsyncioTestCase):
@@ -153,6 +169,48 @@ class VoiceServiceIntegrationTests(unittest.IsolatedAsyncioTestCase):
             if '"type": "transcript"' in message:
                 self.assertIn("你好，Jared", message)
                 return
+
+    async def test_device_clock_survives_recognition(self):
+        with patch.object(service, "transcribe_utterance", return_value="小车，前进两秒。"):
+            for i in range(40):
+                frame = b"\x00\x10\x00\x00" * 160 if i < 4 else bytes(640)
+                await self.websocket.send((2000 + i * 20).to_bytes(4, "little") + frame)
+                await asyncio.sleep(0.02)
+            reply = json.loads(await asyncio.wait_for(self.websocket.recv(), timeout=2))
+        self.assertEqual(reply["id"], 1)
+        self.assertEqual(reply["drive"]["start"], 2000)
+        self.assertGreater(reply["drive"]["end"], 2080)
+        self.assertEqual(reply["drive"]["action"], "F")
+        self.assertEqual(reply["drive"]["ms"], 2000)
+
+    async def test_legacy_frames_are_subtitles_only(self):
+        with patch.object(service, "transcribe_utterance", return_value="小车前进"):
+            await self.send_speech_and_silence()
+            reply = json.loads(await asyncio.wait_for(self.websocket.recv(), timeout=2))
+        self.assertNotIn("drive", reply)
+
+    async def test_newer_stop_prevents_queued_start(self):
+        import threading
+        release = threading.Event()
+
+        def delayed(_model, _pcm):
+            release.wait(4)
+            return "小车前进"
+
+        with patch.object(service, "transcribe_utterance", side_effect=delayed) as recognize:
+            for base in (1000, 2000):
+                for i in range(37):
+                    frame = b"\x00\x10\x00\x00" * 160 if i < 3 else bytes(640)
+                    await self.websocket.send((base + i * 20).to_bytes(4, "little") + frame)
+                    await asyncio.sleep(0.02)
+            await self.websocket.send('{"type":"ping","id":3}')
+            self.assertEqual(json.loads(await self.websocket.recv())["type"], "pong")
+            recognize.side_effect = lambda *_: "停车"
+            release.set()
+            first = json.loads(await asyncio.wait_for(self.websocket.recv(), timeout=2))
+            second = json.loads(await asyncio.wait_for(self.websocket.recv(), timeout=2))
+        self.assertNotIn("drive", first)
+        self.assertEqual(second["drive"]["action"], "S")
 
     async def test_slow_recognition_does_not_block_heartbeat(self):
         await self.websocket.close()

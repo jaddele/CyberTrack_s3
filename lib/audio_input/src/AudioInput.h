@@ -7,6 +7,7 @@ namespace cybertrack {
 
 constexpr size_t kAudioFrameSamples = 320;  // 20 ms at 16 kHz
 struct AudioFrame {
+  uint32_t capturedAt;
   int16_t samples[kAudioFrameSamples];
   uint16_t rawRms;
   uint16_t acRms;
