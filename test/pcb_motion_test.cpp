@@ -147,8 +147,8 @@ void demo_sequence() {
   enabled.begin(UINT32_MAX - 100, true, 80);
   assert(enabled.update(4898, true).left == 0);
   assert(enabled.update(4899, true).left == 80);
-  assert(enabled.update(5898, true).right == 80);
-  assert(enabled.update(5899, true).left == 0 && enabled.done());
+  assert(enabled.update(6898, true).right == 80);
+  assert(enabled.update(6899, true).left == 0 && enabled.done());
   assert(enabled.update(20000, true).left == 0);
   enabled.begin(21000, true, 80);
   assert(enabled.update(26000, true).left == 0); // begin cannot restart a completed instance.

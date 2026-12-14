@@ -223,8 +223,8 @@ void pcbSetup() {
   screenReady = display.begin();
 #if CYBERTRACK_PCB_STAGE == 2
   strlcpy(screen.title, "PCB M02 AUTO DEMO", sizeof(screen.title));
-  strlcpy(screen.network, "ONE SHOT / LIFT WHEELS", sizeof(screen.network));
-  strlcpy(screen.hint, "AUTO: 5s WAIT -> 1s FORWARD -> STOP", sizeof(screen.hint));
+  snprintf(screen.network, sizeof(screen.network), "PWM %d/255 / LIFT WHEELS", PCB_MOTOR_DUTY);
+  strlcpy(screen.hint, "AUTO: 5s WAIT -> 2s FORWARD -> STOP", sizeof(screen.hint));
   demoAt = millis();
   demo.begin(demoAt, motorReady && screenReady, PCB_MOTOR_DUTY);
 #endif
@@ -283,8 +283,9 @@ void pcbLoop() {
     }
   } else if (motor.status().left || motor.status().right) motor.stop();
   const uint32_t elapsed = now - demoAt;
-  if (elapsed < 5000 && !demo.done() && !demo.fault())
-    snprintf(screen.phase, sizeof(screen.phase), "START IN %lus", (5000UL - elapsed + 999) / 1000);
+  if (elapsed < StageSequence::kCountdownMs && !demo.done() && !demo.fault())
+    snprintf(screen.phase, sizeof(screen.phase), "START IN %lus",
+             (static_cast<unsigned long>(StageSequence::kCountdownMs) - elapsed + 999) / 1000);
   else strlcpy(screen.phase, demo.status(), sizeof(screen.phase));
 #endif
 #if CYBERTRACK_PCB_STAGE >= 3

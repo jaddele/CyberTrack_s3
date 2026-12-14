@@ -163,10 +163,13 @@ class PcbMotionController {
 
 struct StageWheels { int16_t left; int16_t right; };
 
-// Explicitly enabled, one-shot bench demonstration: wait 5s, forward 1s, stop.
+// Explicitly enabled, one-shot bench demonstration: wait 5s, forward 2s, stop.
 // begin() is intentionally non-rearming. A new boot/object is needed for a new demo.
 class StageSequence {
  public:
+  static constexpr uint32_t kCountdownMs = 5000;
+  static constexpr uint32_t kDriveMs = 2000;
+
   void begin(uint32_t now, bool enabled, int duty = 80) {
     if (started_) return;
     started_ = true;
@@ -183,8 +186,8 @@ class StageSequence {
       return {0, 0};
     }
     const uint32_t elapsed = now - started_at_;
-    if (elapsed >= 6000) phase_ = Phase::Done;
-    else if (elapsed >= 5000) phase_ = Phase::Forward;
+    if (elapsed >= kCountdownMs + kDriveMs) phase_ = Phase::Done;
+    else if (elapsed >= kCountdownMs) phase_ = Phase::Forward;
     if (phase_ == Phase::Forward) return {duty_, duty_};
     return {0, 0};
   }
@@ -195,7 +198,7 @@ class StageSequence {
     switch (phase_) {
       case Phase::Idle: return "MOTORS DISABLED";
       case Phase::Countdown: return "MOTORS START IN 5s";
-      case Phase::Forward: return "FORWARD 1s";
+      case Phase::Forward: return "FORWARD 2s";
       case Phase::Done: return "MOTORS STOPPED";
       case Phase::Fault: return "FAULT MOTORS STOPPED";
     }
