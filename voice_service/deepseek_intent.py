@@ -1,4 +1,4 @@
-"""Compare DeepSeek's interpretation with the local parser on the PC."""
+"""DeepSeek text-only inference for M06 comparison and M08 intent checks."""
 
 import asyncio
 import json
@@ -39,17 +39,17 @@ def load_key():
     return ""
 
 
-def analyze(text, key):
+def _request(text, key, prompt, max_tokens):
     payload = {
         "model": MODEL,
         "messages": [
-            {"role": "system", "content": PROMPT},
+            {"role": "system", "content": prompt},
             {"role": "user", "content": text},
         ],
         "thinking": {"type": "disabled"},
         "response_format": {"type": "json_object"},
         "temperature": 0,
-        "max_tokens": 64,
+        "max_tokens": max_tokens,
     }
     request = urllib.request.Request(
         API_URL,
@@ -57,12 +57,15 @@ def analyze(text, key):
         headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"},
         method="POST",
     )
-    with urllib.request.build_opener(NoRedirect()).open(request, timeout=5) as response:
+    with urllib.request.build_opener(NoRedirect()).open(request, timeout=15) as response:
         choice = json.loads(response.read(65536))["choices"][0]
     if choice["finish_reason"] != "stop":
         raise ValueError("incomplete response")
-    result = json.loads(choice["message"]["content"])
-    if not isinstance(result, dict):
+    return json.loads(choice["message"]["content"])
+
+
+def _validate(result):
+    if not isinstance(result, dict) or set(result) != {"action", "ms"}:
         raise ValueError("expected object")
     action, duration = result.get("action"), result.get("ms")
     if type(duration) is not int:
@@ -72,6 +75,22 @@ def analyze(text, key):
     if action in ("F", "B", "L", "R") and duration in (1000, 2000, 3000):
         return action, duration
     raise ValueError("invalid action or duration")
+
+
+def analyze(text, key):
+    return _validate(_request(text, key, PROMPT, 64))
+
+
+def analyze_examples(examples, key):
+    # Only developer-supplied phrases. No real recordings or transcript history.
+    prompt = PROMPT + """
+本次输入是短句数组。逐项独立分类，按原顺序只返回一个 JSON 对象，
+格式为 {"results":[{"action":"F","ms":1000}, ...]}，每句话对应一个结果。"""
+    data = _request(json.dumps(examples, ensure_ascii=False), key, prompt, 512)
+    results = data["results"]
+    if not isinstance(results, list) or len(results) != len(examples):
+        raise ValueError("unexpected result count")
+    return [_validate(item) for item in results]
 
 
 class DeepSeekComparison:

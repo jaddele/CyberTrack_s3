@@ -50,6 +50,12 @@ class Paraformer:
                 partial(text)
                 previous = text
 
+    def short_window(self, pcm):
+        """Finalize a separate short window without changing the subtitle stream."""
+        stream = self.model.create_stream()
+        self._decode(stream, pcm)
+        return self._decode(stream, None)
+
 
 class XiaoZhi:
     """Bridge to the PCM-capable xinnan-tech server on this PC, not a public demo."""

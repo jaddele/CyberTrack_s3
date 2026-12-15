@@ -1,6 +1,8 @@
 param(
   [string]$BindAddress = '0.0.0.0',
   [switch]$DeepSeekComparison,
+  [switch]$DeepSeekDrive,
+  [string]$CarIp,
   [switch]$SubtitlesOnly,
   [ValidateSet('whisper','paraformer','xiaozhi')]
   [string]$Asr = 'whisper'
@@ -16,6 +18,11 @@ if (-not (Test-Path -LiteralPath $venvPython)) {
 
 $serviceArgs = @('--host', $BindAddress, '--port', '8765')
 if ($DeepSeekComparison) { $serviceArgs += '--deepseek-comparison' }
+if ($DeepSeekDrive) {
+  if (-not $CarIp) { throw 'M08 needs -CarIp <car IPv4>' }
+  if (-not $PSBoundParameters.ContainsKey('Asr')) { $Asr = 'paraformer' }
+  $serviceArgs += @('--deepseek-drive', '--car-ip', $CarIp)
+}
 if ($SubtitlesOnly) { $serviceArgs += '--subtitles-only' }
 $serviceArgs += @('--asr', $Asr.ToLowerInvariant())
 & $venvPython (Join-Path $serviceRoot 'service.py') @serviceArgs

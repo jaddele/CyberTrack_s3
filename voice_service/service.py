@@ -13,6 +13,7 @@ import websockets
 from capture import RawPcmCapture
 from deepseek_intent import DeepSeekComparison, MODEL as DEEPSEEK_MODEL, load_key
 from drive import parse_drive
+from smart_drive import BUDGET, DeepSeekDrive, StopMonitor, candidate, quick_stop
 from audio_processing import prepare_pcm_for_recognition
 from protocol import AudioSegmenter, FRAME_BYTES, SAMPLE_RATE
 
@@ -40,7 +41,7 @@ def transcribe_utterance(model, pcm):
 
 
 async def serve_client(websocket, model, segmenter=None, capture=None, comparison=None,
-                       stream=None, subtitles_only=False):
+                       stream=None, subtitles_only=False, smart=None):
     segmenter = segmenter or AudioSegmenter()
     utterances = asyncio.Queue(maxsize=2)
     outgoing = asyncio.Queue(maxsize=12)
@@ -48,6 +49,26 @@ async def serve_client(websocket, model, segmenter=None, capture=None, compariso
     timed_session = None
     sequence = 0
     reply_id = 0
+    decision = None
+    monitor = None
+    if smart and not subtitles_only and hasattr(stream, "backend"):
+        monitor = StopMonitor(stream.backend.short_window)
+
+    async def urgent_stop(start_ms, end_ms):
+        nonlocal reply_id
+        if decision:
+            decision.cancel()
+        reply_id += 1
+        await outgoing.put({"type": "transcript", "id": reply_id, "text": "停车",
+                            "drive": {"action": "S", "ms": 0, "start": start_ms, "end": end_ms}})
+        LOG.info("Local short-window stop: request=S")
+
+    async def monitor_stops():
+        try:
+            await monitor.run(urgent_stop)
+        except Exception:
+            LOG.error("Stop monitor failed, disconnecting")
+            await websocket.close(code=1011, reason="Stop monitor failed")
 
     async def send_messages():
         while True:
@@ -55,23 +76,57 @@ async def serve_client(websocket, model, segmenter=None, capture=None, compariso
             await websocket.send(json.dumps(message, ensure_ascii=False))
 
     async def publish(text, start_ms, end_ms, number, newest, started):
-        nonlocal reply_id
+        nonlocal reply_id, decision
         drive = parse_drive(text) if start_ms is not None else None
+        if smart and start_ms is not None and quick_stop(text):
+            drive = {"action": "S", "ms": 0}
         # Do not let an older result start the car or replace a newer caption.
         # A stop always wins, including when two cloud requests finish out of order.
         if stream and number != newest and (not drive or drive["action"] != "S"):
             return
+        if decision and not decision.done():
+            decision.cancel()
         reply_id += 1
         reply = {"type": "transcript", "text": text[:120],
                  "id": reply_id if stream else number}
         if not subtitles_only and drive and (drive["action"] == "S" or number == newest):
             reply["drive"] = dict(drive, start=start_ms, end=end_ms)
+            if monitor:
+                monitor.arm(drive["ms"])
         await outgoing.put(reply)
         if comparison is not None and start_ms is not None:
             comparison.submit(number, text, drive)
         LOG.info("Sentence %d: recognition %.0f ms, request=%s", number,
                  (asyncio.get_running_loop().time() - started) * 1000,
                  reply.get("drive", {}).get("action", "subtitle"))
+        if (not smart or not stream or subtitles_only or drive or start_ms is None
+                or number != stream.number or not candidate(text)):
+            return
+        # Never occupy an ASR worker waiting on a cloud decision.
+        decision = asyncio.create_task(finish_intent(text, start_ms, end_ms, number, started))
+
+    async def finish_intent(text, start_ms, end_ms, number, started):
+        nonlocal reply_id
+        result, source = await smart.decide(text, started)
+        elapsed = asyncio.get_running_loop().time() - started
+        if stream.number != number or outgoing.full():
+            LOG.info("Sentence %d: AI superseded", number)
+            return
+        if elapsed >= BUDGET:
+            result, source = None, "timeout"
+        reply_id += 1
+        feedback = {"type": "transcript", "id": reply_id, "text": text}
+        if result:
+            action, duration = result
+            feedback["drive"] = {"action": action, "ms": duration, "start": start_ms, "end": end_ms}
+            if monitor:
+                monitor.arm(duration)
+        else:
+            reason = {"timeout": "超时", "busy": "忙"}.get(source, "未确认")
+            feedback["text"] = f"{text}  [AI{reason}，未执行]"
+        outgoing.put_nowait(feedback)
+        LOG.info("Sentence %d: AI %s %.0f ms, request=%s", number, source, elapsed * 1000,
+                 result or "none")
 
     async def recognize_audio():
         if stream:
@@ -100,6 +155,7 @@ async def serve_client(websocket, model, segmenter=None, capture=None, compariso
 
     sender = asyncio.create_task(send_messages())
     recognizer = asyncio.create_task(recognize_audio())
+    stopper = asyncio.create_task(monitor_stops()) if monitor else None
     await outgoing.put({"type": "hello", "ready": True, "protocol": 1,
                         "voice_drive": 0 if subtitles_only else 1})
     try:
@@ -126,6 +182,8 @@ async def serve_client(websocket, model, segmenter=None, capture=None, compariso
                             result,
                         )
                 if stream:
+                    if monitor:
+                        monitor.feed(message, stamp)
                     try:
                         stream.incoming.put_nowait((message, stamp))
                     except asyncio.QueueFull:
@@ -189,18 +247,19 @@ async def serve_client(websocket, model, segmenter=None, capture=None, compariso
     finally:
         if capture is not None:
             capture.remove_listener(outgoing)
-        sender.cancel()
-        recognizer.cancel()
-        await asyncio.gather(sender, recognizer, return_exceptions=True)
+        tasks = [task for task in (sender, recognizer, decision, stopper) if task]
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 async def run_server(host, port, model_name, model_path, comparison=None, backend=None,
-                     subtitles_only=False):
+                     subtitles_only=False, smart=None, car_ip=None):
     model = None
     if backend:
         from streaming import StreamSession, load_speech_score
         score = load_speech_score()
-        LOG.info("M07: local Silero VAD + %s", type(backend).__name__)
+        LOG.info("Local Silero VAD + %s", type(backend).__name__)
     else:
         from faster_whisper import WhisperModel
         LOG.info("Loading Whisper model %s on CPU (int8)", model_name)
@@ -213,15 +272,22 @@ async def run_server(host, port, model_name, model_path, comparison=None, backen
     capture = RawPcmCapture(Path(__file__).resolve().parent / "recordings")
 
     async def handler(websocket):
+        if smart and websocket.remote_address[0] != car_ip:
+            await websocket.close(code=1008, reason="Not the configured car")
+            return
         stream = StreamSession(backend, score) if backend else None
         await serve_client(websocket, model, capture=capture, comparison=comparison,
-                           stream=stream, subtitles_only=subtitles_only)
+                           stream=stream, subtitles_only=subtitles_only, smart=smart)
     async with websockets.serve(
         handler, host, port, ping_interval=10, ping_timeout=10,
         max_size=FRAME_BYTES + 32, max_queue=4,
     ):
         LOG.info("Ready. Connect the car to ws://<this-computer-ip>:%d", port)
-        worker = asyncio.create_task(comparison.run()) if comparison else None
+        worker = None
+        if comparison:
+            worker = asyncio.create_task(comparison.run())
+        if smart:
+            worker = asyncio.create_task(smart.warm_up())
         try:
             await asyncio.Future()
         finally:
@@ -238,11 +304,29 @@ def main():
     parser.add_argument("--model-path", type=Path, default=None)
     parser.add_argument("--asr", choices=("whisper", "paraformer", "xiaozhi"), default="whisper")
     parser.add_argument("--subtitles-only", action="store_true", help="Send no motion requests")
+    parser.add_argument("--deepseek-drive", action="store_true", help="M08 limited voice control")
+    parser.add_argument("--car-ip", help="M08 trusted car IPv4 on this LAN")
     parser.add_argument("--deepseek-comparison", action="store_true",
                         help="Send short car-addressed transcripts to DeepSeek for log-only comparison")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     comparison = None
+    smart = None
+    if args.deepseek_drive:
+        from ipaddress import IPv4Address
+        if args.asr != "paraformer" or args.subtitles_only or args.deepseek_comparison:
+            parser.error("M08 requires --asr paraformer without comparison or subtitles-only")
+        if not args.car_ip:
+            parser.error("M08 requires --car-ip")
+        try:
+            IPv4Address(args.car_ip)
+        except ValueError:
+            parser.error("Invalid car IPv4 address")
+        key = load_key()
+        if not key:
+            parser.error("Set DEEPSEEK_API_KEY or voice_service/.env.deepseek")
+        smart = DeepSeekDrive(key)
+        LOG.info("M08 DeepSeek drive enabled (%s), car %s", DEEPSEEK_MODEL, args.car_ip)
     backend = None
     if args.asr == "xiaozhi":
         from open_asr import XiaoZhi
@@ -265,7 +349,7 @@ def main():
         LOG.info("Subtitles only: voice motion commands disabled")
     try:
         asyncio.run(run_server(args.host, args.port, args.model, args.model_path,
-                               comparison, backend, args.subtitles_only))
+                               comparison, backend, args.subtitles_only, smart, args.car_ip))
     except KeyboardInterrupt:
         LOG.info("Server stopped")
 
