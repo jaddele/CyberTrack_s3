@@ -3,6 +3,11 @@ $root = Split-Path -Parent $PSScriptRoot
 $temporary = Join-Path $env:TEMP ('cybertrack-pcb-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $temporary | Out-Null
 try {
+  $binary = Join-Path $temporary 'power-diagnostic.exe'
+  & g++ -std=c++17 -Wall -Wextra -Werror "-I$root/lib/pcb_motion/src" "$root/test/pcb_power_diagnostic_test.cpp" -o $binary
+  if ($LASTEXITCODE -ne 0) { throw 'Power diagnostic compilation failed' }
+  & $binary
+  if ($LASTEXITCODE -ne 0) { throw 'Power diagnostic safety test failed' }
   $binary = Join-Path $temporary 'motion.exe'
   & g++ -std=c++17 -Wall -Wextra -Werror "-I$root/lib/pcb_motion/src" "$root/test/pcb_motion_test.cpp" -o $binary
   if ($LASTEXITCODE -ne 0) { throw 'PCB motion test compilation failed' }
