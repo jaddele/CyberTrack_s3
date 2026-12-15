@@ -1,6 +1,9 @@
 param(
   [string]$BindAddress = '0.0.0.0',
-  [switch]$DeepSeekComparison
+  [switch]$DeepSeekComparison,
+  [switch]$SubtitlesOnly,
+  [ValidateSet('whisper','paraformer','xiaozhi')]
+  [string]$Asr = 'whisper'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -13,5 +16,7 @@ if (-not (Test-Path -LiteralPath $venvPython)) {
 
 $serviceArgs = @('--host', $BindAddress, '--port', '8765')
 if ($DeepSeekComparison) { $serviceArgs += '--deepseek-comparison' }
+if ($SubtitlesOnly) { $serviceArgs += '--subtitles-only' }
+$serviceArgs += @('--asr', $Asr.ToLowerInvariant())
 & $venvPython (Join-Path $serviceRoot 'service.py') @serviceArgs
 exit $LASTEXITCODE
