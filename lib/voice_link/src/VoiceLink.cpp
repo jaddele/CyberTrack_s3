@@ -179,6 +179,9 @@ void VoiceLink::task() {
       message["id"] = ++pingId;
 #ifdef CYBERTRACK_DIALOGUE
       message["reply_pcm"] = replies.available() ? 1 : 0;
+#ifdef CYBERTRACK_CHAT_ONLY
+      message["chat_only"] = true;
+#endif
       message["done"] = driveDone.exchange(0);
       message["played"] = played.exchange(0);
 #endif

@@ -112,6 +112,15 @@ void serviceControls(bool ready) {
   VoiceRequest request{};
   voice.takeDrive(request);
   const uint32_t now = millis();
+#ifdef CYBERTRACK_CHAT_ONLY
+  // Drain and ignore every request. No motor or BLE control runs in this build.
+  serviceReply(ready, now);
+  const char *phase = !ready ? "WAIT FOR SERVICES - MOTORS OFF" :
+      replyId ? "SPEAKING / MOTORS OFF" :
+      suppressEcho || speaker.state() != GreetingState::Done ? "AUDIO / MOTORS OFF" :
+      !voice.replies.available() ? "NO PSRAM / MOTORS OFF" : "CHAT READY / MOTORS OFF";
+  strlcpy(screen.phase, phase, sizeof(screen.phase));
+#else
   const bool phone = bleReady && ble.connected();
   if (request.action == 'S') {
     stopHeld = true;
@@ -147,6 +156,7 @@ void serviceControls(bool ready) {
   if (remaining)
     snprintf(screen.phase, sizeof(screen.phase), "%s %lums", phase, static_cast<unsigned long>(remaining));
   else strlcpy(screen.phase, phase, sizeof(screen.phase));
+#endif
 }
 #endif
 #if CYBERTRACK_PCB_STAGE == 2
@@ -272,7 +282,7 @@ void pcbSetup() {
   Serial.println("M01 display diagnostics: c=static RGBW, u=UI, ?=status (no motion)");
   Serial.println("M01 bench: h/H=right +/-, j/J=left +/-, 255 for 2000ms (lift wheels first)");
 #endif
-#if CYBERTRACK_PCB_STAGE >= 3
+#if CYBERTRACK_PCB_STAGE >= 3 && !defined(CYBERTRACK_CHAT_ONLY)
   strlcpy(screen.title, "PCB M03 BLE", sizeof(screen.title));
   strlcpy(screen.hint, "BLE: F1..3 B/L/R1..3 S", sizeof(screen.hint));
   bleReady = ble.begin();
@@ -298,7 +308,9 @@ void pcbSetup() {
   cameraStarted = pcb_camera::begin(CYBERTRACK_VISION_HOST, CYBERTRACK_VISION_PORT);
   strlcpy(screen.qr, cameraStarted ? "QR: initializing" : "QR: SET PC IPV4 / INIT FAILED", sizeof(screen.qr));
 #endif
-#ifdef CYBERTRACK_DIALOGUE
+#ifdef CYBERTRACK_CHAT_ONLY
+  strlcpy(screen.title, "PCB M09 CHAT ONLY + QR", sizeof(screen.title));
+#elif defined(CYBERTRACK_DIALOGUE)
   strlcpy(screen.title, "PCB M09 CHAT + DRIVE + QR", sizeof(screen.title));
 #elif CYBERTRACK_PCB_STAGE == 6
   strlcpy(screen.title, "PCB M06 VOICE DRIVE + QR", sizeof(screen.title));

@@ -109,6 +109,19 @@ class DialogueSession(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(self.model.call_args.args[1]), i)
         self.assertEqual(len(self.chat.history), 2)
 
+    async def test_stationary_mode_disables_standard_and_cloud_motion(self):
+        await self.car.send(json.dumps({"type": "ping", "id": 1, "reply_pcm": 1, "chat_only": True}))
+        self.assertEqual((await self.receive())["type"], "pong")
+        await self.ping()  # the stationary flag is latched until disconnect
+        for text in ("小车前进", "小车往前挪一点", "停车"):
+            self.assertNotIn("drive", await self.say(text))
+        await self.quiet()
+        self.model.assert_not_called()
+        await self.say("小车你好")
+        self.assertIn("思考中", (await self.receive())["text"])
+        self.assertNotIn("drive", await self.receive())
+        self.assertIsInstance(await self.receive(), bytes)
+
     async def test_only_confirm_after_matching_timed_finish(self):
         await self.ping()
         move = await self.say("小车前进一秒")

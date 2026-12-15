@@ -71,6 +71,8 @@ class Dialogue:
         self.ack = ack
         self.history = deque(maxlen=2)
         self.capable = False
+        self.stationary = False
+        self.announced = False
         self.pending = None
         self.last_move = None
 
@@ -84,6 +86,10 @@ class Dialogue:
 
     def ping(self, data, stream, outgoing):
         self.capable = data.get("reply_pcm") == 1
+        self.stationary = self.stationary or data.get("chat_only") is True
+        if not self.announced:
+            LOG.info("M09 handshake: playback=%s stationary=%s", self.capable, self.stationary)
+            self.announced = True
         if data.get("played"):
             LOG.info("M09 speaker drained reply %s", data["played"])
         if self.capable and self.ack and self.last_move == (data.get("done"), stream.number):

@@ -4,6 +4,7 @@ import asyncio
 import json
 import sys
 import tempfile
+import threading
 import types
 import unittest
 from unittest.mock import patch
@@ -243,7 +244,17 @@ class VoiceServiceIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('"type": "transcript"', transcript)
 
     async def test_full_recognition_queue_reports_dropped_audio(self):
-        self.model = lambda: StubModel(delay=2.0)
+        # Hold the consumer until overflow is observed. A fixed sleep races
+        # against the sender on a busy Windows host.
+        release = threading.Event()
+
+        class BlockedModel(StubModel):
+            def transcribe(self, *args, **kwargs):
+                if not release.wait(12):
+                    raise RuntimeError("Test consumer did not get released")
+                return super().transcribe(*args, **kwargs)
+
+        self.model = BlockedModel
         await self.websocket.close()
         self.server.close()
         await self.server.wait_closed()
@@ -260,17 +271,15 @@ class VoiceServiceIntegrationTests(unittest.IsolatedAsyncioTestCase):
         await self.websocket.recv()
 
         speech = b"\x00\x10\x00\x00" * 160
-        deadline = asyncio.get_running_loop().time() + 10
-        for _ in range(51 * 4):
-            remaining = deadline - asyncio.get_running_loop().time()
-            await asyncio.wait_for(self.websocket.send(speech), timeout=remaining)
-
-        while True:
-            remaining = deadline - asyncio.get_running_loop().time()
-            message = await asyncio.wait_for(self.websocket.recv(), timeout=remaining)
-            if '"type": "error"' in message:
-                self.assertIn("丢弃", message)
-                return
+        try:
+            async with asyncio.timeout(10):
+                for _ in range(51 * 4):
+                    await self.websocket.send(speech)
+                message = json.loads(await self.websocket.recv())
+                self.assertEqual(message["type"], "error")
+                self.assertIn("丢弃", message["message"])
+        finally:
+            release.set()
 
 
 if __name__ == "__main__":

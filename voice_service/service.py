@@ -94,7 +94,8 @@ async def serve_client(websocket, model, segmenter=None, capture=None, compariso
         reply_id += 1
         reply = {"type": "transcript", "text": text[:120],
                  "id": reply_id if stream else number}
-        if not subtitles_only and drive and (drive["action"] == "S" or number == newest):
+        stationary = dialogue and dialogue.stationary
+        if not stationary and not subtitles_only and drive and (drive["action"] == "S" or number == newest):
             reply["drive"] = dict(drive, start=start_ms, end=end_ms)
             if dialogue and drive["action"] != "S":
                 dialogue.moved(reply_id, number)
@@ -109,7 +110,7 @@ async def serve_client(websocket, model, segmenter=None, capture=None, compariso
         if (dialogue and not drive and start_ms is not None and number == stream.number
                 and not candidate(text) and not subtitles_only):
             dialogue.submit(text, number, reply["id"], stream, outgoing)
-        if (not smart or not stream or subtitles_only or drive or start_ms is None
+        if (not smart or not stream or subtitles_only or stationary or drive or start_ms is None
                 or number != stream.number or not candidate(text)):
             return
         # Never occupy an ASR worker waiting on a cloud decision.
@@ -119,7 +120,7 @@ async def serve_client(websocket, model, segmenter=None, capture=None, compariso
         nonlocal reply_id
         result, source = await smart.decide(text, started)
         elapsed = asyncio.get_running_loop().time() - started
-        if stream.number != number or outgoing.full():
+        if stream.number != number or outgoing.full() or (dialogue and dialogue.stationary):
             LOG.info("Sentence %d: AI superseded", number)
             return
         if elapsed >= BUDGET:
