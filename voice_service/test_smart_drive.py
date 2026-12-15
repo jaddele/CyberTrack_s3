@@ -159,6 +159,32 @@ class SmartTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("drive", await self.say("小车往前挪一点", None))
         self.ask.assert_not_awaited()
 
+    async def test_bench_phrases_use_verified_one_second_moves(self):
+        # Simulate the preflight answers independently of the local parser.
+        answers = [("F", 1000), ("B", 1000), ("L", 1000), ("R", 1000),
+                   ("F", 2000), ("B", 1000), ("L", 1000), ("R", 1000)]
+        with patch("smart_drive.analyze_examples", return_value=answers):
+            await self.router.warm_up()
+        for text, action in (("小车往前挪一点", "F"), ("小车往左拐一下", "L"),
+                             ("小车往右拐一下", "R"), ("小车往后退一点", "B")):
+            with self.subTest(text=text):
+                self.assertNotIn("drive", await self.say(text))
+                self.assertEqual((await self.receive())["drive"],
+                                 {"action": action, "ms": 1000, "start": 3000, "end": 4200})
+        self.ask.assert_not_awaited()
+
+    async def test_rejected_bench_phrases_only_send_subtitles(self):
+        for text in ("小车不要前进", "小车前进五秒", "小车前进再左转",
+                     "小车往左拐一下吗", "往后退一点", "小车别往右转"):
+            with self.subTest(text=text):
+                reply = await self.say(text)
+                self.assertEqual(reply["text"], text)
+                self.assertNotIn("drive", reply)
+                # Also catch a delayed second message from the AI decision task.
+                with self.assertRaises(asyncio.TimeoutError):
+                    await asyncio.wait_for(self.car.recv(), 0.05)
+        self.ask.assert_not_awaited()
+
     async def test_warm_up_only_saves_agreements_and_uses_fresh_timestamps(self):
         results = [candidate(s) for s in EXAMPLES]
         results[1] = ("R", 1000)

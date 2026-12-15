@@ -16,9 +16,9 @@ int main() {
   PcbMotionController motor(board);
   assert(motor.begin());
   PcbVoiceDrive drive;
-  auto step = [&](uint32_t now, VoiceRequest request = {}, bool ready = true) {
+  auto step = [&](uint32_t now, VoiceRequest request = {}, bool ready = true, int duty = 80) {
     motor.tick(now);
-    drive.update(motor, now, ready, 80, request);
+    drive.update(motor, now, ready, duty, request);
   };
   auto wheels = [&](int left, int right) {
     assert(motor.status().left == left && motor.status().right == right);
@@ -53,6 +53,25 @@ int main() {
   wheels(80, -80);
   step(13250); // after motor watchdog, don't restart
   wheels(0, 0);
+  // Replay M08's four bench commands at the actual duty with no hardware.
+  auto benchMove = [&](uint32_t start, char action, int left, int right) {
+    step(start, {action, 1000, start - 1500, start - 400}, true, 255);
+    wheels(left, right);
+    for (uint32_t dt = 100; dt < 1000; dt += 100) {
+      step(start + dt, {}, true, 255);
+      wheels(left, right);
+    }
+    step(start + 999, {}, true, 255);
+    wheels(left, right);
+    step(start + 1000, {}, true, 255);
+    wheels(0, 0);
+    step(start + 1500, {}, true, 255);
+    wheels(0, 0);
+  };
+  benchMove(16000, 'F', 255, 255);
+  benchMove(19000, 'L', -255, 255);
+  benchMove(22000, 'R', 255, -255);
+  benchMove(25000, 'B', -255, -255);
   step(UINT32_MAX - 2000, {}, false);
   step(UINT32_MAX - 99, {'F', 1000, UINT32_MAX - 1800, UINT32_MAX - 200});
   for (uint32_t t = 0; t < 900; t += 100) {
