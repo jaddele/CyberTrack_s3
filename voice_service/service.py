@@ -1,4 +1,4 @@
-"""LAN-only Chinese transcription server for the CyberTrack S3 car."""
+"""Local Chinese transcription server for the CyberTrack S3 car."""
 
 import argparse
 import asyncio
@@ -12,6 +12,7 @@ import websockets
 from faster_whisper import WhisperModel
 
 from capture import RawPcmCapture
+from deepseek_intent import DeepSeekComparison, MODEL as DEEPSEEK_MODEL, load_key
 from drive import parse_drive
 from audio_processing import prepare_pcm_for_recognition
 from protocol import AudioSegmenter, FRAME_BYTES, SAMPLE_RATE
@@ -39,12 +40,11 @@ def transcribe_utterance(model, pcm):
     return "".join(segment.text for segment in segments).strip()
 
 
-async def serve_client(websocket, model, segmenter=None, capture=None):
+async def serve_client(websocket, model, segmenter=None, capture=None, comparison=None):
     segmenter = segmenter or AudioSegmenter()
     utterances = asyncio.Queue(maxsize=2)
     outgoing = asyncio.Queue(maxsize=12)
     last_diagnostic_log = 0.0
-    first_ms = None
     timed_session = None
     sequence = 0
 
@@ -67,6 +67,8 @@ async def serve_client(websocket, model, segmenter=None, capture=None):
                     if drive and (drive["action"] == "S" or number == sequence):
                         reply["drive"] = dict(drive, start=start_ms, end=end_ms)
                     await outgoing.put(reply)
+                    if comparison is not None and start_ms is not None:
+                        comparison.submit(number, text, drive)
                     LOG.info("Sentence %d: recognition %.0f ms, request=%s", number,
                              (asyncio.get_running_loop().time() - started) * 1000,
                              reply.get("drive", {}).get("action", "subtitle"))
@@ -102,16 +104,10 @@ async def serve_client(websocket, model, segmenter=None, capture=None):
                             "Microphone recording complete: %s",
                             result,
                         )
-                if not segmenter.buffered_bytes:
-                    first_ms = stamp
-                pcm = segmenter.push(message, asyncio.get_running_loop().time() * 1000)
+                pcm = segmenter.push(message, asyncio.get_running_loop().time() * 1000, stamp)
                 if pcm:
                     sequence += 1
-                    start_ms = first_ms
-                    # A forced 8 s split isn't a complete command. Suppress both
-                    # fragments until a real pause ends the utterance.
-                    if segmenter.buffered_bytes or len(pcm) >= segmenter.max_bytes:
-                        start_ms = first_ms = None
+                    start_ms = segmenter.utterance_start_ms
                     if utterances.full():
                         await outgoing.put({"type": "error", "message": "识别忙，丢弃了一段音频"})
                     else:
@@ -164,7 +160,7 @@ async def serve_client(websocket, model, segmenter=None, capture=None):
         await asyncio.gather(sender, recognizer, return_exceptions=True)
 
 
-async def run_server(host, port, model_name, model_path):
+async def run_server(host, port, model_name, model_path, comparison=None):
     LOG.info("Loading Whisper model %s on CPU (int8)", model_name)
     model = WhisperModel(
         model_name,
@@ -173,13 +169,21 @@ async def run_server(host, port, model_name, model_path):
         download_root=str(model_path) if model_path else None,
     )
     capture = RawPcmCapture(Path(__file__).resolve().parent / "recordings")
-    handler = lambda websocket: serve_client(websocket, model, capture=capture)
+    handler = lambda websocket: serve_client(
+        websocket, model, capture=capture, comparison=comparison
+    )
     async with websockets.serve(
         handler, host, port, ping_interval=10, ping_timeout=10,
         max_size=FRAME_BYTES + 32, max_queue=4,
     ):
         LOG.info("Ready. Connect the car to ws://<this-computer-ip>:%d", port)
-        await asyncio.Future()
+        worker = asyncio.create_task(comparison.run()) if comparison else None
+        try:
+            await asyncio.Future()
+        finally:
+            if worker is not None:
+                worker.cancel()
+                await asyncio.gather(worker, return_exceptions=True)
 
 
 def main():
@@ -188,10 +192,19 @@ def main():
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--model", default="small")
     parser.add_argument("--model-path", type=Path, default=None)
+    parser.add_argument("--deepseek-comparison", action="store_true",
+                        help="Send short car-addressed transcripts to DeepSeek for log-only comparison")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    comparison = None
+    if args.deepseek_comparison:
+        key = load_key()
+        if not key:
+            parser.error("Set DEEPSEEK_API_KEY or voice_service/.env.deepseek")
+        comparison = DeepSeekComparison(key)
+        LOG.info("DeepSeek comparison enabled (%s)", DEEPSEEK_MODEL)
     try:
-        asyncio.run(run_server(args.host, args.port, args.model, args.model_path))
+        asyncio.run(run_server(args.host, args.port, args.model, args.model_path, comparison))
     except KeyboardInterrupt:
         LOG.info("Server stopped")
 

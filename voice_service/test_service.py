@@ -83,7 +83,7 @@ class VoiceServiceIntegrationTests(unittest.IsolatedAsyncioTestCase):
         for _ in range(5):
             await self.websocket.send(speech)
             await asyncio.sleep(0.02)
-        for _ in range(32):  # Cross 600 ms even if the first frame lands late.
+        for _ in range(32):  # Allow for uneven frame arrival.
             await self.websocket.send(silence)
             await asyncio.sleep(0.02)
 
@@ -182,6 +182,19 @@ class VoiceServiceIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertGreater(reply["drive"]["end"], 2080)
         self.assertEqual(reply["drive"]["action"], "F")
         self.assertEqual(reply["drive"]["ms"], 2000)
+
+    async def test_command_uses_actual_pre_roll_stamp_across_wrap_and_frame_loss(self):
+        with patch.object(service, "transcribe_utterance", return_value="小车前进"):
+            for i in range(12):
+                stamp = (2**32 - 200 + i * 20) % 2**32
+                await self.websocket.send(stamp.to_bytes(4, "little") + bytes(640))
+            for i in range(36):
+                frame = b"\x00\x10\x00\x00" * 160 if i < 3 else bytes(640)
+                await self.websocket.send((100 + i * 20).to_bytes(4, "little") + frame)
+                await asyncio.sleep(0.02)
+            reply = json.loads(await asyncio.wait_for(self.websocket.recv(), timeout=2))
+        self.assertEqual(reply["drive"]["start"], 2**32 - 160)
+        self.assertGreater(reply["drive"]["end"], 100)
 
     async def test_legacy_frames_are_subtitles_only(self):
         with patch.object(service, "transcribe_utterance", return_value="小车前进"):

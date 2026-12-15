@@ -11,9 +11,38 @@ class AudioSegmenterTests(unittest.TestCase):
         self.assertIsNone(segmenter.push(noise, 0))
         self.assertEqual(segmenter.buffered_bytes, 0)
         self.assertIsNone(segmenter.push(voice, 20))
-        self.assertEqual(segmenter.buffered_bytes, len(voice))
+        self.assertEqual(segmenter.buffered_bytes, len(noise + voice))
         self.assertIsNone(segmenter.push(noise, 40))
-        self.assertIsNotNone(segmenter.push(noise, 80))
+        self.assertEqual(segmenter.push(noise, 80), noise + voice + noise * 2)
+
+    def test_only_last_ten_quiet_frames_are_kept_and_never_reused(self):
+        segmenter = AudioSegmenter(silence_ms=20)
+        quiet = [bytes([i, 0]) * 320 for i in range(30)]
+        speech = b"\x00\x10\x00\x00" * 160
+        for i, frame in enumerate(quiet):
+            self.assertIsNone(segmenter.push(frame, i * 20))
+        self.assertEqual(segmenter.buffered_bytes, 0)
+        for prefix in (b"".join(quiet[-10:]), b""):
+            segmenter.push(speech, 600)
+            segmenter.push(quiet[0], 620)
+            self.assertEqual(segmenter.push(quiet[0], 640), prefix + speech + quiet[0] * 2)
+
+    def test_forced_split_is_subtitle_only_until_pause(self):
+        # Fractional frame budgets must also suppress both halves of a split.
+        segmenter = AudioSegmenter(max_seconds=1.01, silence_ms=20)
+        speech = b"\x00\x10\x00\x00" * 160
+        for i in range(50):
+            self.assertIsNone(segmenter.push(speech, i * 20, i * 20))
+        self.assertEqual(segmenter.push(speech, 1000, 1000), speech * 50)
+        self.assertIsNone(segmenter.utterance_start_ms)
+        segmenter.push(bytes(640), 1020, 1020)
+        self.assertIsNotNone(segmenter.push(bytes(640), 1040, 1040))
+        self.assertIsNone(segmenter.utterance_start_ms)
+        segmenter.push(speech, 1060, 0)
+        segmenter.push(bytes(640), 1080, 20)
+        self.assertIsNotNone(segmenter.push(bytes(640), 1100, 40))
+        self.assertEqual(segmenter.utterance_start_ms, 0)
+
     def test_silence_does_not_create_transcript(self):
         segmenter = AudioSegmenter()
         silent = bytes(640)
@@ -34,14 +63,15 @@ class AudioSegmenterTests(unittest.TestCase):
         self.assertIsNone(segmenter.push(silence, now_ms=20))
         self.assertIsNotNone(segmenter.push(silence, now_ms=60))
 
-    def test_speech_emits_after_six_hundred_ms_silence(self):
+    def test_default_ends_after_450_ms_of_silence(self):
         segmenter = AudioSegmenter(threshold=50)
         speech = (b"\x00\x10\x00\x00" * 160)
         silence = bytes(640)
         self.assertIsNone(segmenter.push(speech, now_ms=0))
         self.assertIsNone(segmenter.push(silence, now_ms=500))
-        utterance = segmenter.push(silence, now_ms=1100)
-        self.assertEqual(utterance, speech + silence + silence)
+        self.assertIsNone(segmenter.push(silence, now_ms=949))
+        utterance = segmenter.push(silence, now_ms=950)
+        self.assertEqual(utterance, speech + silence * 3)
 
     def test_speech_is_split_at_eight_seconds(self):
         segmenter = AudioSegmenter(threshold=50)
