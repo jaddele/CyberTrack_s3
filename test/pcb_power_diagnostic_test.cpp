@@ -2,6 +2,7 @@
 #include <cassert>
 #include <cstdint>
 #include <cstdio>
+#include <initializer_list>
 using namespace cybertrack;
 int main() {
   PowerDiagnostic d;
@@ -26,5 +27,23 @@ int main() {
   assert(d.start('3', 5000));
   d.stop();
   assert(!d.update(9000, true).right);
+  for (int gear = 0; gear < 3; ++gear) {
+    for (char side : {'a', 'd'}) {
+      for (bool longer : {false, true}) {
+        const int duty = (gear + 1) * 85;
+        const uint32_t runMs = longer ? 5000 : 650;
+        assert(d.start(side + gear - (longer ? 'a' - 'A' : 0), 0));
+        const auto waiting = d.update(2999, true);
+        assert(!waiting.left && !waiting.right);
+        const auto w = d.update(2999 + runMs, true);
+        assert(w.left == (side == 'a' ? duty : 0) && w.right == (side == 'd' ? duty : 0));
+        const auto stopped = d.update(3000 + runMs, true);
+        assert(!stopped.left && !stopped.right && !d.active());
+      }
+    }
+  }
+  assert(d.start('g', 0) && d.update(3000, true).left == -255);
+  d.stop();
+  assert(d.start('h', 0) && d.update(3000, true).right == -255);
   std::puts("PCB power diagnostic passed");
 }
