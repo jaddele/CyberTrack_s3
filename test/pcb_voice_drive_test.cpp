@@ -56,8 +56,41 @@ void replyPackets() {
   feed(2, 7100);
   assert(buffer.take(count, id) && id == 2 && count == 2);
 }
+void staggeredStart() {
+  Board board;
+  PcbMotionController motor(board);
+  assert(motor.begin());
+  PcbVoiceDrive drive(true);
+  auto step = [&](uint32_t now, VoiceRequest request = {}, bool ready = true) {
+    motor.tick(now);
+    drive.update(motor, now, ready, 255, request);
+  };
+  auto wheels = [&](int left, int right) {
+    assert(motor.status().left == left && motor.status().right == right);
+  };
+  step(100, {}, false);
+  step(2000, {'F', 1000, 500, 1900, 12});
+  wheels(255, 0);
+  step(2199); wheels(255, 0);
+  step(2200); wheels(255, 255);
+  for (uint32_t t = 2300; t < 3000; t += 100) step(t);
+  step(3000); wheels(0, 0); assert(drive.completedId() == 12);
+  step(5000, {'B', 1000, 3200, 4900}); wheels(-255, 0);
+  step(5100, {'S', 0, 1, 2}); wheels(0, 0);
+  step(5200); wheels(0, 0);
+  step(7000, {'F', 1000, 5400, 6900}); wheels(255, 0);
+  step(7050, {}, false); wheels(0, 0);
+  step(9000, {'L', 1000, 7500, 8900}); wheels(-255, 255);
+  step(9100, {'S', 0, 1, 2}); wheels(0, 0);
+  step(UINT32_MAX - 2000, {}, false);
+  step(UINT32_MAX - 99, {'F', 1000, UINT32_MAX - 1800, UINT32_MAX - 200});
+  wheels(255, 0);
+  step(99); wheels(255, 0);
+  step(100); wheels(255, 255);
+}
 int main() {
   replyPackets();
+  staggeredStart();
   Board board;
   PcbMotionController motor(board);
   assert(motor.begin());

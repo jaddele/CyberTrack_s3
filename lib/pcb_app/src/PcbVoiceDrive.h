@@ -7,6 +7,7 @@ namespace cybertrack {
 // WebSocket task and never extend an action already in progress.
 class PcbVoiceDrive {
  public:
+  explicit PcbVoiceDrive(bool stagger = false) : stagger_(stagger) {}
   template<class Motor>
   void update(Motor &motor, uint32_t now, bool enabled, int duty,
               const VoiceRequest &request) {
@@ -30,6 +31,10 @@ class PcbVoiceDrive {
         motor.stop();
         if (timed && motor.status().healthy) completedId_ = currentId_;
         finish(now, "DONE / VOICE READY");
+      } else if (pendingSecond_ && now - started_ >= 200) {
+        pendingSecond_ = false;
+        refreshed_ = now;
+        if (!motor.setWheels(left_, right_, now)) finish(now, "MOTOR ERROR");
       } else if (now - refreshed_ >= 200) {
         refreshed_ = now;
         if (!motor.setWheels(left_, right_, now)) finish(now, "MOTOR ERROR");
@@ -58,7 +63,8 @@ class PcbVoiceDrive {
     duration_ = request.duration;
     currentId_ = request.id;
     started_ = refreshed_ = now;
-    active_ = motor.setWheels(left_, right_, now);
+    pendingSecond_ = stagger_ && (request.action == 'F' || request.action == 'B');
+    active_ = motor.setWheels(left_, pendingSecond_ ? 0 : right_, now);
     if (!active_) finish(now, "MOTOR ERROR");
   }
 
@@ -71,10 +77,12 @@ class PcbVoiceDrive {
  private:
   void finish(uint32_t now, const char *status) {
     active_ = false;
+    pendingSecond_ = false;
     blockedAt_ = now;
     status_ = status;
   }
   bool active_ = false;
+  bool stagger_ = false, pendingSecond_ = false;
   uint32_t currentId_ = 0, completedId_ = 0;
   int left_ = 0, right_ = 0;
   uint32_t started_ = 0, refreshed_ = 0, duration_ = 0, blockedAt_ = 0;
