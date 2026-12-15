@@ -3,6 +3,9 @@
 #include <Arduino.h>
 #include <ArduinoWebsockets.h>
 #include "VoiceRequest.h"
+#ifdef CYBERTRACK_DIALOGUE
+#include "ReplyBuffer.h"
+#endif
 
 namespace cybertrack {
 class VoiceLink {
@@ -14,6 +17,10 @@ class VoiceLink {
   bool sendPcm(const uint8_t *data, size_t length, uint32_t capturedAt = 0);
   bool driveSupported() const { return timedPcm_; }
   bool takeDrive(VoiceRequest &request);
+#ifdef CYBERTRACK_DIALOGUE
+  ReplyBuffer replies;
+  std::atomic<uint32_t> driveDone{0}, played{0};
+#endif
   uint32_t droppedFrames() const;
   uint32_t sentFrames() const { return sentFrames_; }
   uint32_t transcriptCount() const { return transcriptCount_; }

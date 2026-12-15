@@ -11,8 +11,25 @@ import websockets
 from protocol import SAMPLE_RATE
 
 
+def checked_text(first, second):
+    """A second decode can veto motion or complete a subtitle, never add motion."""
+    from smart_drive import candidate, quick_stop
+    before, after = candidate(first), candidate(second)
+    if quick_stop(first):
+        return first
+    if quick_stop(second):
+        return second
+    if before != after:
+        if before and not after and second.startswith(first):
+            return second
+        return "口令不确定，请重说"
+    if not before and second.startswith(first):
+        return second
+    return first
+
+
 class Paraformer:
-    def __init__(self):
+    def __init__(self, review=False):
         import sherpa_onnx
         from setup_m07 import verified_models
 
@@ -24,6 +41,7 @@ class Paraformer:
             sample_rate=SAMPLE_RATE, num_threads=2, provider="cpu",
         )
         self.lock = threading.Lock()
+        self.review = review
 
     def _decode(self, stream, pcm):
         with self.lock:
@@ -41,11 +59,21 @@ class Paraformer:
     async def recognize(self, frames, partial):
         stream = self.model.create_stream()
         previous = ""
+        utterance = bytearray()
         while True:
             pcm = await frames.get()
             text = await asyncio.to_thread(self._decode, stream, pcm)
             if pcm is None:
+                if self.review and "".join(text.split()).replace("車", "车").startswith("小车"):
+                    from smart_drive import quick_stop
+                    if not quick_stop(text):
+                        # Shift model chunk boundaries by 300 ms, with no wall-clock wait.
+                        padded = bytes(9600) + utterance
+                        other = await asyncio.to_thread(self.short_window, padded)
+                        return checked_text(text, other)
                 return text
+            if self.review:  # SpeechGate caps this copy at eight seconds.
+                utterance.extend(pcm)
             if text and text != previous:
                 partial(text)
                 previous = text

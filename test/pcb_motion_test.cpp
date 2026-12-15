@@ -162,7 +162,30 @@ void demo_sequence() {
   assert(moving_fault.update(5001, false).left == 0 && moving_fault.fault());
   assert(moving_fault.update(5002, true).left == 0);
 }
+void continuous_full_power() {
+  Board board; PcbMotionController motor(board);
+  assert(motor.begin() && motor.setWheels(255, 255, 100));
+  board.events.clear();
+  for (int t = 300; t <= 1100; t += 200) {
+    motor.tick(t);
+    assert(motor.setWheels(255, 255, t));
+  }
+  assert(board.events.size() == 5);
+  for (const auto &e : board.events)
+    assert(e.kind == 'I' && e.a == 0x0a && e.b == 0x15);
+  motor.tick(1849);
+  assert(motor.status().left == 255);
+  motor.tick(1850);
+  assert(motor.status().left == 0);
+  assert(motor.setWheels(-255, 255, 2000));
+  board.disconnected = true;
+  assert(!motor.setWheels(-255, 255, 2200));
+  assert(!motor.status().healthy && motor.status().right == 0);
+  const auto &pwm = board.events[board.events.size() - 2];
+  assert(pwm.kind == 'P' && pwm.a == 0 && pwm.b == 0);
+}
 int main() {
+  continuous_full_power();
   mapping(); safe_begin_and_drive(); fault_latches(); timeout(); bench_timeout(); demo_sequence();
   std::cout << "PCB motion: mapping, safe start, I2C faults, timeout, one-shot demo passed\n";
 }

@@ -121,6 +121,15 @@ class PcbMotionController {
       stop();
       return status_.healthy;
     }
+    // Refresh an unchanged command without pulsing PWM or STBY low. Still
+    // require an MCP acknowledgement on every refresh, even at full duty.
+    if (command_active_ && now - last_command_ < timeout_ms_ &&
+        status_.left == output.left && status_.right == output.right) {
+      if (!write(kOlat, static_cast<uint8_t>(output.directions | kStby))) return false;
+      last_command_ = now;
+      timeout_ms_ = timeoutMs;
+      return true;
+    }
     // PWM must be zero through direction changes, bus errors, and STBY enable.
     io_.pwm(0, 0);
     if (!write(kOlat, output.directions)) return false;

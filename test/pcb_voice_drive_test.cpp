@@ -1,5 +1,6 @@
 #include "PcbMotionLogic.h"
 #include "PcbVoiceDrive.h"
+#include "ReplyBuffer.h"
 #include <cassert>
 #include <cstdio>
 
@@ -11,7 +12,52 @@ struct Board : PcbMotionIo {
   uint8_t writeRegister(uint8_t, uint8_t) override { return 0; }
 };
 
+void replyPackets() {
+  ReplyBuffer buffer;
+  int16_t storage[4]{};
+  uint32_t id, count;
+  uint32_t packet[4] = {1, 0, 8, 0x00020001};
+  auto feed = [&](uint32_t latest, uint32_t now) {
+    buffer.receive(reinterpret_cast<char *>(packet), sizeof(packet), latest, now);
+  };
+  buffer.begin(storage);
+  feed(2, 0); // old reply
+  packet[1] = 4;
+  feed(1, 5); // missing start
+  assert(!buffer.take(count, id));
+  packet[1] = 0;
+  feed(1, 10);
+  assert(!buffer.take(count, id));
+  packet[1] = 4;
+  packet[3] = 0x00040003;
+  feed(1, 30);
+  assert(buffer.take(count, id) == storage && count == 4 && id == 1);
+  assert(storage[0] == 1 && storage[3] == 4);
+  packet[0] = 2; packet[1] = 0; packet[2] = 4;
+  feed(2, 40); // I2S still owns storage
+  assert(storage[0] == 1);
+  buffer.release();
+  packet[0] = 1;
+  feed(1, 45); // replay
+  assert(!buffer.take(count, id));
+  packet[0] = 2; packet[2] = ReplyBuffer::capacity + 2;
+  feed(2, 50);
+  packet[2] = 8;
+  feed(2, 60);
+  packet[1] = 4;
+  feed(2, 7000); // stale
+  assert(!buffer.take(count, id));
+  buffer.newSession();
+  packet[0] = 1; packet[1] = 0; packet[2] = 4;
+  feed(1, 7050);
+  buffer.discard();
+  assert(!buffer.take(count, id));
+  packet[0] = 2;
+  feed(2, 7100);
+  assert(buffer.take(count, id) && id == 2 && count == 2);
+}
 int main() {
+  replyPackets();
   Board board;
   PcbMotionController motor(board);
   assert(motor.begin());
@@ -45,9 +91,10 @@ int main() {
   wheels(0, 0);
   step(8700);
   wheels(0, 0);
-  step(10200, {'B', 3000, 8800, 10000});
+  step(10200, {'B', 3000, 8800, 10000, 7});
   wheels(-80, -80);
   step(10300, {'S', 0, 1, 2});
+  assert(!drive.completedId());
   wheels(0, 0);
   step(12500, {'R', 2000, 10500, 12000});
   wheels(80, -80);
@@ -55,7 +102,7 @@ int main() {
   wheels(0, 0);
   // Replay M08's four bench commands at the actual duty with no hardware.
   auto benchMove = [&](uint32_t start, char action, int left, int right) {
-    step(start, {action, 1000, start - 1500, start - 400}, true, 255);
+    step(start, {action, 1000, start - 1500, start - 400, 8}, true, 255);
     wheels(left, right);
     for (uint32_t dt = 100; dt < 1000; dt += 100) {
       step(start + dt, {}, true, 255);
@@ -64,8 +111,10 @@ int main() {
     step(start + 999, {}, true, 255);
     wheels(left, right);
     step(start + 1000, {}, true, 255);
+    assert(drive.completedId() == 8);
     wheels(0, 0);
     step(start + 1500, {}, true, 255);
+    assert(!drive.completedId());
     wheels(0, 0);
   };
   benchMove(16000, 'F', 255, 255);

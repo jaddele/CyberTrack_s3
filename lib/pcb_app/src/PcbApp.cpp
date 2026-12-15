@@ -58,6 +58,31 @@ bool stopHeld = false;
 uint32_t stopAt = 0;
 bool voiceStarted = false, greetingRequested = false;
 uint32_t audioAt = 0, lastMicAt = 0;
+#ifdef CYBERTRACK_DIALOGUE
+uint32_t replyId = 0, lastPlaybackAt = 0;
+bool suppressEcho = false;
+
+void serviceReply(bool canPlay, uint32_t now) {
+  const auto state = speaker.state();
+  if (replyId && (state == GreetingState::Done || state == GreetingState::Failed)) {
+    if (state == GreetingState::Done) voice.played = replyId;
+    voice.replies.release();
+    replyId = 0;
+  }
+  uint32_t samples, id;
+  if (const auto *pcm = voice.replies.take(samples, id)) {
+    if (canPlay && !suppressEcho && !motor.status().left && !motor.status().right &&
+        speaker.requestReply(pcm, samples)) replyId = id;
+    else voice.replies.release();
+  }
+  if (replyId || state == GreetingState::Queued || state == GreetingState::Playing) {
+    lastPlaybackAt = now;
+    suppressEcho = true;
+  } else if (now - lastPlaybackAt >= 500) {
+    suppressEcho = false;
+  }
+}
+#endif
 #endif
 #if CYBERTRACK_PCB_STAGE >= 3
 PcbBle ble;
@@ -94,15 +119,27 @@ void serviceControls(bool ready) {
   }
   // A held phone button repeats every 250 ms. Require a release after voice stop.
   if (stopHeld && now - stopAt >= 750) stopHeld = false;
+#ifdef CYBERTRACK_DIALOGUE
+  serviceReply(ready && !phone && !stopHeld && !request.action, now);
+  const bool playbackDone = speaker.state() == GreetingState::Done && !suppressEcho;
+#else
   const bool playbackDone = speaker.state() == GreetingState::Done;
+#endif
   const bool enabled = ready && playbackDone && !stopHeld;
   const bool voiceOwns = enabled && !phone && voice.driveSupported();
   drive.update(motor, now, voiceOwns, PCB_MOTOR_DUTY, request);
+#ifdef CYBERTRACK_DIALOGUE
+  if (drive.completedId()) voice.driveDone = drive.completedId();
+#endif
   serviceBle(enabled && phone, voiceOwns);
   const uint32_t remaining = drive.remaining(now);
   const char *phase = drive.status();
   if (!motor.status().healthy) phase = "MCP FAULT - PWM OFF";
   else if (!ready) phase = "WAIT FOR SERVICES - STOPPED";
+#ifdef CYBERTRACK_DIALOGUE
+  else if (replyId) phase = "SPEAKING / MOTORS OFF";
+  else if (suppressEcho) phase = "AUDIO / MOTORS OFF";
+#endif
   else if (!playbackDone) phase = "WAIT FOR GREETING - STOPPED";
   else if (stopHeld) phase = "STOPPED";
   else if (phone) phase = "BLE CONTROL / VOICE STOP";
@@ -261,7 +298,9 @@ void pcbSetup() {
   cameraStarted = pcb_camera::begin(CYBERTRACK_VISION_HOST, CYBERTRACK_VISION_PORT);
   strlcpy(screen.qr, cameraStarted ? "QR: initializing" : "QR: SET PC IPV4 / INIT FAILED", sizeof(screen.qr));
 #endif
-#if CYBERTRACK_PCB_STAGE == 6
+#ifdef CYBERTRACK_DIALOGUE
+  strlcpy(screen.title, "PCB M09 CHAT + DRIVE + QR", sizeof(screen.title));
+#elif CYBERTRACK_PCB_STAGE == 6
   strlcpy(screen.title, "PCB M06 VOICE DRIVE + QR", sizeof(screen.title));
 #endif
 }
@@ -314,6 +353,10 @@ void pcbLoop() {
     screen.ac = frame.acRms; screen.dc = frame.dcOffset;
 #ifdef PCB_HAS_VOICE
     lastMicAt = now;
+#ifdef CYBERTRACK_DIALOGUE
+    // Keep the VAD timeline continuous without recognizing our own speaker.
+    if (suppressEcho) memset(frame.samples, 0, sizeof(frame.samples));
+#endif
     voice.sendPcm(reinterpret_cast<const uint8_t *>(frame.samples), sizeof(frame.samples), frame.capturedAt);
 #endif
   }

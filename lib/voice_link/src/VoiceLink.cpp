@@ -30,6 +30,9 @@ bool VoiceLink::begin() {
                 strlen(CYBERTRACK_VOICE_HOST) > 0 &&
                 CYBERTRACK_VOICE_PORT > 0;
   if (!configured_) return false;
+#ifdef CYBERTRACK_DIALOGUE
+  replies.begin(static_cast<int16_t *>(ps_malloc(ReplyBuffer::capacity)));
+#endif
 
   pcmFrames_ = xQueueCreate(kPcmQueueFrames, sizeof(TimedFrame));
 #if CYBERTRACK_PCB_STAGE == 4 || CYBERTRACK_PCB_STAGE == 6
@@ -174,6 +177,11 @@ void VoiceLink::task() {
       JsonDocument message;
       message["type"] = "ping";
       message["id"] = ++pingId;
+#ifdef CYBERTRACK_DIALOGUE
+      message["reply_pcm"] = replies.available() ? 1 : 0;
+      message["done"] = driveDone.exchange(0);
+      message["played"] = played.exchange(0);
+#endif
 #ifdef CYBERTRACK_FULL_MOTION
       DiagnosticState state;
       portENTER_CRITICAL(&diagnosticsMux_);
@@ -210,6 +218,9 @@ void VoiceLink::task() {
 }
 
 void VoiceLink::closeConnection(uint32_t now) {
+#ifdef CYBERTRACK_DIALOGUE
+  replies.discard();
+#endif
   if (client_.available()) client_.close();
   socketConnected_ = false;
   helloReceived_ = false;
@@ -230,7 +241,13 @@ void VoiceLink::discardQueuedPcm() {
 }
 
 void VoiceLink::onMessage(websockets::WebsocketsMessage message) {
-  if (message.isBinary()) return;
+  if (message.isBinary()) {
+#ifdef CYBERTRACK_DIALOGUE
+    if (serviceHealthy() && timedPcm_ && message.isComplete())
+      replies.receive(message.c_str(), message.length(), lastRequestId_, millis());
+#endif
+    return;
+  }
   JsonDocument incoming;
   if (deserializeJson(incoming, message.data())) return;
   const char *type = incoming["type"] | "";
@@ -238,6 +255,10 @@ void VoiceLink::onMessage(websockets::WebsocketsMessage message) {
     if (helloReceived_) return;
     if (requests_) xQueueReset(requests_);
     lastRequestId_ = 0;
+#ifdef CYBERTRACK_DIALOGUE
+    replies.newSession();
+    driveDone = played = 0;
+#endif
     timedPcm_ = requests_ && incoming["voice_drive"] == 1;
     serviceFault_ = false; // A new session handshake is the recovery boundary.
     lastPongAt_ = millis();
@@ -264,6 +285,9 @@ void VoiceLink::onMessage(websockets::WebsocketsMessage message) {
       // Subtitles can overwrite each other. A pending stop must survive even
       // if two commands arrive together, so any mailbox overflow means stop.
       const uint32_t id = incoming["id"] | 0U;
+#ifdef CYBERTRACK_DIALOGUE
+      if (!id || id > lastRequestId_) replies.discard();
+#endif
       if (timedPcm_ && serviceHealthy() && id > lastRequestId_) {
         lastRequestId_ = id;
         JsonObjectConst drive = incoming["drive"].as<JsonObjectConst>();
@@ -271,7 +295,7 @@ void VoiceLink::onMessage(websockets::WebsocketsMessage message) {
         if (strlen(action) == 1 && drive["ms"].is<uint32_t>() &&
             drive["start"].is<uint32_t>() && drive["end"].is<uint32_t>()) {
           VoiceRequest request{action[0], drive["ms"].as<uint32_t>(),
-                               drive["start"].as<uint32_t>(), drive["end"].as<uint32_t>()};
+                               drive["start"].as<uint32_t>(), drive["end"].as<uint32_t>(), id};
           if (xQueueSend(requests_, &request, 0) != pdTRUE) {
             request.action = 'S';
             xQueueOverwrite(requests_, &request);
@@ -286,6 +310,9 @@ void VoiceLink::onMessage(websockets::WebsocketsMessage message) {
 void VoiceLink::onEvent(websockets::WebsocketsEvent event, String data) {
   (void)data;
   if (event == websockets::WebsocketsEvent::ConnectionClosed) {
+#ifdef CYBERTRACK_DIALOGUE
+    replies.discard();
+#endif
     socketConnected_ = false;
     helloReceived_ = false;
     disconnectedEvent_ = true;

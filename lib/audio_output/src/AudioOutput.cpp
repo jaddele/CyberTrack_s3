@@ -50,6 +50,17 @@ bool AudioOutput::requestGreeting(bool allowReplay) {
   const GreetingState current = state_;
   const bool finished = current == GreetingState::Done || current == GreetingState::Failed;
   if (!taskHandle_ || (current != GreetingState::Idle && !(allowReplay && finished))) return false;
+  pcm_ = kGreetingPcm;
+  count_ = kGreetingPcmCount;
+  state_ = GreetingState::Queued;
+  xTaskNotifyGive(taskHandle_);
+  return true;
+}
+
+bool AudioOutput::requestReply(const int16_t *pcm, uint32_t count) {
+  if (!taskHandle_ || !pcm || !count || state() != GreetingState::Done) return false;
+  pcm_ = pcm;
+  count_ = count;
   state_ = GreetingState::Queued;
   xTaskNotifyGive(taskHandle_);
   return true;
@@ -63,23 +74,23 @@ void AudioOutput::task() {
   while (true) {
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     state_ = GreetingState::Playing;
-    state_ = playGreeting() ? GreetingState::Done : GreetingState::Failed;
+    state_ = play(pcm_, count_) ? GreetingState::Done : GreetingState::Failed;
   }
 }
 
-bool AudioOutput::playGreeting() {
-  if (kGreetingPcmCount == 0) return false;
+bool AudioOutput::play(const int16_t *pcm, uint32_t length) {
+  if (!length) return false;
   if (i2s_start(kSpeakerPort) != ESP_OK) return false;
 
   int16_t stereo[320 * 2];
   uint32_t offset = 0;
   bool completed = true;
-  while (offset < kGreetingPcmCount) {
-    const uint32_t count = (kGreetingPcmCount - offset < 320)
-                               ? kGreetingPcmCount - offset
+  while (offset < length) {
+    const uint32_t count = (length - offset < 320)
+                               ? length - offset
                                : 320;
     for (uint32_t i = 0; i < count; ++i) {
-      const int16_t sample = scaleAudioSample(kGreetingPcm[offset + i], volumePercent_);
+      const int16_t sample = scaleAudioSample(pcm[offset + i], volumePercent_);
       stereo[i * 2] = sample;
       stereo[i * 2 + 1] = sample;
     }

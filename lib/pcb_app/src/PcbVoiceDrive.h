@@ -10,6 +10,7 @@ class PcbVoiceDrive {
   template<class Motor>
   void update(Motor &motor, uint32_t now, bool enabled, int duty,
               const VoiceRequest &request) {
+    completedId_ = 0;
     if (request.action == 'S') {
       motor.stop();
       finish(now, "STOPPED");
@@ -24,7 +25,10 @@ class PcbVoiceDrive {
       // Reject speech captured during movement, even if inference finishes later.
       if (now - started_ >= duration_ || now - refreshed_ >= 750 ||
           !motor.status().healthy || (!motor.status().left && !motor.status().right)) {
+        const bool timed = now - started_ >= duration_ && now - refreshed_ < 750 &&
+                           motor.status().healthy && motor.status().left && motor.status().right;
         motor.stop();
+        if (timed && motor.status().healthy) completedId_ = currentId_;
         finish(now, "DONE / VOICE READY");
       } else if (now - refreshed_ >= 200) {
         refreshed_ = now;
@@ -52,12 +56,14 @@ class PcbVoiceDrive {
       default: return;
     }
     duration_ = request.duration;
+    currentId_ = request.id;
     started_ = refreshed_ = now;
     active_ = motor.setWheels(left_, right_, now);
     if (!active_) finish(now, "MOTOR ERROR");
   }
 
   const char *status() const { return status_; }
+  uint32_t completedId() const { return completedId_; }
   uint32_t remaining(uint32_t now) const {
     return active_ && now - started_ < duration_ ? duration_ - (now - started_) : 0;
   }
@@ -69,6 +75,7 @@ class PcbVoiceDrive {
     status_ = status;
   }
   bool active_ = false;
+  uint32_t currentId_ = 0, completedId_ = 0;
   int left_ = 0, right_ = 0;
   uint32_t started_ = 0, refreshed_ = 0, duration_ = 0, blockedAt_ = 0;
   const char *status_ = "VOICE READY";
