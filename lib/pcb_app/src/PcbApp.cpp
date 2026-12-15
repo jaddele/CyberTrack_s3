@@ -315,7 +315,7 @@ void pcbSetup() {
 #ifdef CYBERTRACK_CHAT_ONLY
   strlcpy(screen.title, "PCB M09 CHAT ONLY + QR", sizeof(screen.title));
 #elif defined(CYBERTRACK_STAGGER)
-  strlcpy(screen.title, "PCB M09 STAGGER + QR", sizeof(screen.title));
+  strlcpy(screen.title, "PCB M09 STAGGER 80ms", sizeof(screen.title));
 #elif defined(CYBERTRACK_DIALOGUE)
   strlcpy(screen.title, "PCB M09 CHAT + DRIVE + QR", sizeof(screen.title));
 #elif CYBERTRACK_PCB_STAGE == 6

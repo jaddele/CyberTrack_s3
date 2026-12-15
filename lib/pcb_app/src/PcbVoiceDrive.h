@@ -7,6 +7,7 @@ namespace cybertrack {
 // WebSocket task and never extend an action already in progress.
 class PcbVoiceDrive {
  public:
+  static constexpr uint32_t kStaggerMs = 80;
   explicit PcbVoiceDrive(bool stagger = false) : stagger_(stagger) {}
   template<class Motor>
   void update(Motor &motor, uint32_t now, bool enabled, int duty,
@@ -31,7 +32,7 @@ class PcbVoiceDrive {
         motor.stop();
         if (timed && motor.status().healthy) completedId_ = currentId_;
         finish(now, "DONE / VOICE READY");
-      } else if (pendingSecond_ && now - started_ >= 200) {
+      } else if (pendingSecond_ && now - started_ >= kStaggerMs) {
         pendingSecond_ = false;
         refreshed_ = now;
         if (!motor.setWheels(left_, right_, now)) finish(now, "MOTOR ERROR");

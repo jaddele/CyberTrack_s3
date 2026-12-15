@@ -12,6 +12,8 @@ from deepseek_intent import analyze, analyze_examples
 
 LOG = logging.getLogger("cybertrack.smart")
 BUDGET = 2.0  # Leave 500 ms of the board's 2.5 s deadline for transport.
+STOP_WINDOW_STEP = 5  # 100 ms at 20 ms per PCM frame
+STOP_ALIGNMENT_PAD = bytes(6400)  # 200 ms at 16 kHz, 16-bit mono
 EXAMPLES = (
     "小车往前挪一点", "小车往后退一点", "小车往左转一下", "小车往右转一下",
     "小车请往前走两秒", "小车向后挪一下", "小车往左拐一下", "小车往右拐一下",
@@ -57,7 +59,7 @@ class StopMonitor:
             return
         self.frames.append((frame, stamp))
         self.step += 1
-        if self.step % 10 == 0 and len(self.frames) >= 20:
+        if self.step % STOP_WINDOW_STEP == 0 and len(self.frames) >= 20:
             self.changed.set()
 
     def should_stop(self, generation, text):
@@ -80,6 +82,10 @@ class StopMonitor:
             generation = self.generation
             start, end = self.frames[0][1], self.frames[-1][1]
             pcm = filter_pcm(b"".join(raw for raw, _ in self.frames))
+            # Alternate chunk alignment so a short syllable can survive
+            # a model boundary. This padding never changes the car timestamps.
+            if self.step // STOP_WINDOW_STEP % 2:
+                pcm = STOP_ALIGNMENT_PAD + pcm
             text = await asyncio.to_thread(self.recognize, pcm)
             if self.should_stop(generation, text):
                 await stop(start, end)

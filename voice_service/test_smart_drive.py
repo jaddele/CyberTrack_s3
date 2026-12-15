@@ -114,13 +114,13 @@ class StopTests(unittest.IsolatedAsyncioTestCase):
                 monitor.feed(bytes(640), i * 20)
             self.assertEqual(await asyncio.wait_for(seen.get(), 1), 20 * 640)
             result.assert_not_awaited()
-            for i in range(20, 30):
+            for i in range(20, 25):
                 monitor.feed(bytes(640), i * 20)
-            self.assertEqual(await asyncio.wait_for(seen.get(), 1), 30 * 640)
+            self.assertEqual(await asyncio.wait_for(seen.get(), 1), (25 + 10) * 640)
             async with asyncio.timeout(1):
                 while not result.await_count:
                     await asyncio.sleep(0.01)
-            result.assert_awaited_once_with(0, 580)
+            result.assert_awaited_once_with(0, 480)
             monitor.feed(bytes(640), 600)
             self.assertFalse(monitor.frames)
         finally:
