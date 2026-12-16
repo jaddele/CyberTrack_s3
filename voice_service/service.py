@@ -54,14 +54,17 @@ async def serve_client(websocket, model, segmenter=None, capture=None, compariso
     if smart and not subtitles_only and hasattr(stream, "backend"):
         monitor = StopMonitor(stream.backend.short_window)
 
-    async def urgent_stop(start_ms, end_ms):
+    def next_reply_id():
         nonlocal reply_id
+        reply_id += 1
+        return reply_id
+
+    async def urgent_stop(start_ms, end_ms):
         if dialogue:
             dialogue.interrupt()
         if decision:
             decision.cancel()
-        reply_id += 1
-        await outgoing.put({"type": "transcript", "id": reply_id, "text": "停车",
+        await outgoing.put({"type": "transcript", "id": next_reply_id(), "text": "停车",
                             "drive": {"action": "S", "ms": 0, "start": start_ms, "end": end_ms}})
         LOG.info("Local short-window stop: request=S")
 
@@ -79,7 +82,7 @@ async def serve_client(websocket, model, segmenter=None, capture=None, compariso
                                  else json.dumps(message, ensure_ascii=False))
 
     async def publish(text, start_ms, end_ms, number, newest, started):
-        nonlocal reply_id, decision
+        nonlocal decision
         drive = parse_drive(text) if start_ms is not None else None
         if smart and start_ms is not None and quick_stop(text):
             drive = {"action": "S", "ms": 0}
@@ -91,14 +94,14 @@ async def serve_client(websocket, model, segmenter=None, capture=None, compariso
             decision.cancel()
         if dialogue:
             dialogue.interrupt()
-        reply_id += 1
+        turn = next_reply_id()
         reply = {"type": "transcript", "text": text[:120],
-                 "id": reply_id if stream else number}
+                 "id": turn if stream else number}
         stationary = dialogue and dialogue.stationary
         if not stationary and not subtitles_only and drive and (drive["action"] == "S" or number == newest):
             reply["drive"] = dict(drive, start=start_ms, end=end_ms)
             if dialogue and drive["action"] != "S":
-                dialogue.moved(reply_id, number)
+                dialogue.moved(turn, number)
             if monitor:
                 monitor.arm(drive["ms"])
         await outgoing.put(reply)
@@ -109,7 +112,7 @@ async def serve_client(websocket, model, segmenter=None, capture=None, compariso
                  reply.get("drive", {}).get("action", "subtitle"))
         if (dialogue and not drive and start_ms is not None and number == stream.number
                 and not candidate(text) and not subtitles_only):
-            dialogue.submit(text, number, reply["id"], stream, outgoing)
+            dialogue.submit(text, number, reply["id"], stream, outgoing, next_reply_id, started)
         if (not smart or not stream or subtitles_only or stationary or drive or start_ms is None
                 or number != stream.number or not candidate(text)):
             return
@@ -117,7 +120,6 @@ async def serve_client(websocket, model, segmenter=None, capture=None, compariso
         decision = asyncio.create_task(finish_intent(text, start_ms, end_ms, number, started))
 
     async def finish_intent(text, start_ms, end_ms, number, started):
-        nonlocal reply_id
         result, source = await smart.decide(text, started)
         elapsed = asyncio.get_running_loop().time() - started
         if stream.number != number or outgoing.full() or (dialogue and dialogue.stationary):
@@ -125,13 +127,13 @@ async def serve_client(websocket, model, segmenter=None, capture=None, compariso
             return
         if elapsed >= BUDGET:
             result, source = None, "timeout"
-        reply_id += 1
-        feedback = {"type": "transcript", "id": reply_id, "text": text}
+        turn = next_reply_id()
+        feedback = {"type": "transcript", "id": turn, "text": text}
         if result:
             action, duration = result
             feedback["drive"] = {"action": action, "ms": duration, "start": start_ms, "end": end_ms}
             if dialogue:
-                dialogue.moved(reply_id, number)
+                dialogue.moved(turn, number)
             if monitor:
                 monitor.arm(duration)
         else:
@@ -270,7 +272,7 @@ async def serve_client(websocket, model, segmenter=None, capture=None, compariso
 
 
 async def run_server(host, port, model_name, model_path, comparison=None, backend=None,
-                     subtitles_only=False, smart=None, car_ip=None, chat=False):
+                     subtitles_only=False, smart=None, car_ip=None, chat=False, stream_reply=False):
     model = None
     if backend:
         from streaming import StreamSession, load_speech_score
@@ -302,7 +304,7 @@ async def run_server(host, port, model_name, model_path, comparison=None, backen
         stream = StreamSession(backend, score) if backend else None
         await serve_client(websocket, model, capture=capture, comparison=comparison,
                            stream=stream, subtitles_only=subtitles_only, smart=smart,
-                           dialogue=Dialogue(smart.key, ack) if chat else None)
+                           dialogue=Dialogue(smart.key, ack, stream_reply) if chat else None)
     async with websockets.serve(
         handler, host, port, ping_interval=10, ping_timeout=10,
         max_size=FRAME_BYTES + 32, max_queue=4,
@@ -331,6 +333,7 @@ def main():
     parser.add_argument("--subtitles-only", action="store_true", help="Send no motion requests")
     parser.add_argument("--deepseek-drive", action="store_true", help="M08 limited voice control")
     parser.add_argument("--dialogue", action="store_true", help="M09 chat and local TTS")
+    parser.add_argument("--stream-reply", action="store_true", help="Speak the first complete sentence early")
     parser.add_argument("--car-ip", help="M08 trusted car IPv4 on this LAN")
     parser.add_argument("--deepseek-comparison", action="store_true",
                         help="Send short car-addressed transcripts to DeepSeek for log-only comparison")
@@ -340,6 +343,8 @@ def main():
     smart = None
     if args.dialogue and not args.deepseek_drive:
         parser.error("M09 requires --deepseek-drive")
+    if args.stream_reply and not args.dialogue:
+        parser.error("--stream-reply requires --dialogue")
     if args.deepseek_drive:
         from ipaddress import IPv4Address
         if args.asr != "paraformer" or args.subtitles_only or args.deepseek_comparison:
@@ -378,7 +383,7 @@ def main():
     try:
         asyncio.run(run_server(args.host, args.port, args.model, args.model_path,
                                comparison, backend, args.subtitles_only, smart, args.car_ip,
-                               args.dialogue))
+                               args.dialogue, args.stream_reply))
     except KeyboardInterrupt:
         LOG.info("Server stopped")
 

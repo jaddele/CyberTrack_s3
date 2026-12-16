@@ -5,10 +5,14 @@ import struct
 import threading
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError
+
+import httpx
 
 import websockets
 
 from dialogue import Dialogue, addressed, answer, packets, MAX_BYTES
+from deepseek_reply import stream_text
 from open_asr import checked_text
 from drive import parse_drive
 from smart_drive import candidate
@@ -163,3 +167,85 @@ class DialogueSession(unittest.IsolatedAsyncioTestCase):
         await self.receive()
         self.assertIn("播报失败", (await self.receive())["text"])
         await self.ping()
+
+    async def test_stream_plays_first_sentence_early_and_waits_for_matching_ack(self):
+        self.chat.stream_reply = True
+        resume = asyncio.Event()
+
+        async def model(*_args):
+            yield "第一句"
+            yield "。第二"
+            await resume.wait()
+            yield "句。"
+
+        with patch("deepseek_reply.stream_text", model):
+            await self.ping()
+            first = await self.say("小车讲个笑话")
+            self.assertIn("思考中", (await self.receive())["text"])
+            self.assertEqual((await self.receive())["text"], "小智：第一句。")
+            first_id = first["id"]
+            for packet in packets(first_id, bytes(2080)):
+                self.assertEqual(await self.receive(), packet)
+            await self.quiet()
+            resume.set()
+            await self.car.send(json.dumps({"type": "ping", "reply_pcm": 1, "played": first_id + 1}))
+            self.assertEqual((await self.receive())["type"], "pong")
+            await self.quiet()
+            await self.car.send(json.dumps({"type": "ping", "reply_pcm": 1, "played": first_id}))
+            self.assertEqual((await self.receive())["type"], "pong")
+            caption = await self.receive()
+            self.assertEqual(caption["text"], "小智：第一句。第二句。")
+            self.assertGreater(caption["id"], first_id)
+            self.assertNotIn("drive", caption)
+            for packet in packets(caption["id"], bytes(2080)):
+                self.assertEqual(await self.receive(), packet)
+
+    async def test_stop_cancels_stream_during_playback_ack_wait(self):
+        self.chat.stream_reply = True
+
+        async def model(*_args):
+            yield "第一句。第二句。"
+
+        with patch("deepseek_reply.stream_text", model):
+            await self.ping()
+            first = await self.say("小车讲个笑话")
+            await self.receive()  # thinking
+            await self.receive()  # first part caption
+            for packet in packets(first["id"], bytes(2080)):
+                self.assertEqual(await self.receive(), packet)
+            self.assertEqual((await self.say("停车"))["drive"]["action"], "S")
+            await self.car.send(json.dumps({"type": "ping", "reply_pcm": 1, "played": first["id"]}))
+            self.assertEqual((await self.receive())["type"], "pong")
+            await self.quiet()
+            self.assertFalse(self.chat.history)
+
+    async def test_insufficient_balance_is_visible_and_local_stop_still_works(self):
+        self.model.side_effect = HTTPError("https://api.deepseek.com", 402, "", None, None)
+        await self.ping()
+        await self.say("小车你好")
+        await self.receive()  # thinking
+        self.assertEqual((await self.receive())["text"], "DeepSeek 余额不足")
+        self.assertEqual((await self.say("停车"))["drive"]["action"], "S")
+
+
+class DeepSeekStreamTest(unittest.IsolatedAsyncioTestCase):
+    async def test_stream_requires_successful_termination(self):
+        client_class = httpx.AsyncClient
+        chunk = 'data: {"choices":[{"delta":{"content":"你好"},"finish_reason":null}]}\n\n'
+        end = 'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
+        for tail in (end, "data: [DONE]\n\n", ""):
+            def respond(request):
+                self.assertTrue(json.loads(request.content)["stream"])
+                self.assertEqual(request.url.host, "api.deepseek.com")
+                return httpx.Response(200, text=chunk + tail,
+                                      headers={"Content-Type": "text/event-stream"})
+
+            def mock_client(**kwargs):
+                return client_class(transport=httpx.MockTransport(respond), **kwargs)
+
+            with patch("deepseek_reply.httpx.AsyncClient", mock_client):
+                if tail == end:
+                    self.assertEqual([data async for data in stream_text("test", "test", "dummy")], ["你好"])
+                else:
+                    with self.assertRaises(ValueError):
+                        [data async for data in stream_text("test", "test", "dummy")]
